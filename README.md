@@ -1,1 +1,537 @@
-# washhome_go
+# Wash Home API
+
+Backend REST API for the Wash Home on-demand car wash app, written in Go with
+[Gin](https://gin-gonic.com/), [GORM](https://gorm.io/) and
+[Stripe](https://stripe.com/). It is a port of the sibling Flutter application's
+domain model and provides routes for both **customers** (place and track washes)
+and **service providers** (accept jobs, update progress, receive payouts).
+
+- Email/password and Google Sign-In
+- Server-side pricing (vehicle multiplier + add-ons + percentage coupon)
+- Full order lifecycle with provider location tracking
+- Stripe card and Pix payments, Stripe Connect Express payouts, webhooks
+- SQLite out of the box, PostgreSQL for production
+
+---
+
+## Tech stack
+
+| Concern        | Choice                                                        |
+| -------------- | ------------------------------------------------------------- |
+| HTTP           | Gin `v1.12`                                                   |
+| Persistence    | GORM `v1.31`                                                  |
+| Database       | SQLite (`github.com/glebarez/sqlite`, pure Go) or PostgreSQL  |
+| Auth           | JWT access tokens (`golang-jwt/jwt/v5`) + rotating refresh tokens |
+| Payments       | `stripe-go/v82` (PaymentIntents, Connect, Transfers, Refunds) |
+| Google Sign-In | `google.golang.org/api/idtoken`                               |
+| Passwords      | bcrypt (`golang.org/x/crypto`)                                |
+
+---
+
+## Project layout
+
+```
+cmd/api/                 Application entrypoint (config, DB, HTTP server, graceful shutdown)
+internal/
+  config/                Environment loading (.env supported)
+  database/              DB connection, auto-migration, idempotent seed
+  dto/                   Request/response payloads and model -> DTO conversions
+  handlers/              Gin HTTP handlers
+  httpx/                 Response envelope, pagination and typed errors
+  middleware/            JWT auth, role guard, CORS, request ID, rate limiting
+  models/                GORM domain models and enum values
+  router/                Route map and dependency wiring (+ end-to-end tests)
+  security/              Password hashing, JWT and opaque token helpers
+  services/              Business logic (auth, catalog, orders, payments, providers)
+```
+
+---
+
+## Getting started
+
+Requirements: **Go 1.27+**.
+
+```bash
+# 1. Create your environment file
+cp .env.example .env
+
+# 2. Run the API (creates and seeds washhome.db on first start)
+go run ./cmd/api
+```
+
+The server listens on `http://localhost:8080` by default.
+
+```bash
+curl http://localhost:8080/healthz
+# {"data":{"environment":"development","status":"ok"}}
+```
+
+### Build a binary
+
+```bash
+go build -o bin/washhome-api ./cmd/api
+./bin/washhome-api
+```
+
+### Run the test suite
+
+```bash
+go test ./...
+```
+
+The tests boot the full router against a throwaway SQLite database and cover the
+health checks, catalog, auth lifecycle (register/refresh/reset/logout), vehicle
+and address CRUD, the complete booking flow (pricing, accept, status
+progression, cash settlement, review) and provider earnings.
+
+---
+
+## Configuration
+
+All values are read from the environment; a local `.env` file is loaded
+automatically without overriding variables already present in the process.
+
+| Variable                    | Default                                   | Description |
+| --------------------------- | ----------------------------------------- | ----------- |
+| `APP_ENV`                   | `development`                             | `production` enables Gin release mode and stricter checks. |
+| `PORT`                      | `8080`                                    | HTTP port. |
+| `LOG_LEVEL`                 | `info`                                    | `debug`, `info`, `warn`, `error`. |
+| `DATABASE_URL`              | `washhome.db`                             | SQLite file path or PostgreSQL DSN. |
+| `DB_DRIVER`                 | auto                                      | `sqlite` or `postgres`. Auto-detected from `DATABASE_URL`. |
+| `SEED_DATABASE`             | `true`                                    | Seed catalog and demo accounts on startup. |
+| `JWT_SECRET`                | dev fallback                              | **Required in production**, minimum 32 characters. |
+| `JWT_ACCESS_TTL`            | `30m`                                     | Access token lifetime. |
+| `JWT_REFRESH_TTL`           | `720h`                                    | Refresh token lifetime. |
+| `PASSWORD_RESET_TTL`        | `1h`                                       | Password reset token lifetime. |
+| `GOOGLE_CLIENT_IDS`         | _(empty)_                                 | Comma-separated allowed Google OAuth client IDs. |
+| `STRIPE_SECRET_KEY`         | _(empty)_                                 | Enables Stripe when set. |
+| `STRIPE_PUBLISHABLE_KEY`    | _(empty)_                                 | Returned by `GET /api/v1/config`. |
+| `STRIPE_WEBHOOK_SECRET`     | _(empty)_                                 | Required to validate webhooks. |
+| `STRIPE_CURRENCY`           | `brl`                                     | Stripe currency code. |
+| `PLATFORM_FEE_PERCENT`      | `15`                                      | Percentage kept by Wash Home per settled order. |
+| `STRIPE_CONNECT_REFRESH_URL`| `FRONTEND_URL/provider/stripe/refresh`    | Stripe Connect onboarding refresh URL. |
+| `STRIPE_CONNECT_RETURN_URL` | `FRONTEND_URL/provider/stripe/return`     | Stripe Connect onboarding return URL. |
+| `FRONTEND_URL`              | `http://localhost:3000`                   | Used for generated links. |
+| `CORS_ORIGINS`              | `*`                                       | Comma-separated allowed origins. |
+
+> In production set `APP_ENV=production`, a strong `JWT_SECRET`, explicit
+> `CORS_ORIGINS`, and a PostgreSQL `DATABASE_URL`.
+
+---
+
+## Database
+
+Migration runs automatically on startup via GORM `AutoMigrate`. The seed is
+idempotent and inserts:
+
+- **Services** – Lavagem Simples (R$ 40), Completa (R$ 70), Premium (R$ 110),
+  Detalhamento (R$ 250)
+- **Add-ons** – motor, ar-condicionado, vidros, bancos
+- **Vehicle multipliers** – hatch 1.0, sedan 1.15, suv 1.3, pickup 1.4, van 1.5
+- **Coupon** – `BEMVINDO10` (10%)
+- **Demo accounts**
+  - Customer: `demo@washhome.com` / `123456` (with a seeded vehicle and address)
+  - Provider: `provider@washhome.com` / `123456`
+
+To start fresh with SQLite, stop the server and delete `washhome.db` (plus the
+`-shm`/`-wal` files). Disable seeding with `SEED_DATABASE=false`.
+
+### PostgreSQL
+
+```bash
+export DB_DRIVER=postgres
+export DATABASE_URL="postgres://user:password@localhost:5432/washhome?sslmode=disable"
+go run ./cmd/api
+```
+
+MySQL is not supported.
+
+---
+
+## Authentication
+
+1. `POST /api/v1/auth/register` or `POST /api/v1/auth/login` returns an
+   `accessToken` (JWT, short-lived) and a `refreshToken` (opaque, rotated).
+2. Send the access token on protected routes:
+   `Authorization: Bearer <accessToken>`.
+3. When the access token expires, call `POST /api/v1/auth/refresh` with the
+   refresh token. The old refresh token is revoked and a new pair is issued.
+4. `POST /api/v1/auth/logout` revokes the supplied refresh token.
+
+Refresh and reset tokens are stored only as SHA-256 hashes. Password reset uses
+a single-use token; in non-production environments
+`POST /api/v1/auth/forgot-password` returns the raw `resetToken` to simplify
+local testing.
+
+### Google Sign-In
+
+Set `GOOGLE_CLIENT_IDS` to the comma-separated client IDs accepted by your app
+(web/iOS/Android). The client obtains a Google **ID token** and sends it:
+
+```json
+POST /api/v1/auth/google
+{ "idToken": "<google id token>", "role": "customer" }
+```
+
+The token is validated server-side; the account is created or linked by Google
+subject/e-mail. `role` is only used when creating a new account (`customer` or
+`provider`).
+
+---
+
+## API conventions
+
+Base path: `/api/v1` (except health checks and the Stripe webhook).
+
+### Success envelope
+
+```json
+{ "data": { "...": "..." } }
+```
+
+Paginated responses add `meta`:
+
+```json
+{
+  "data": [ ... ],
+  "meta": { "page": 1, "pageSize": 20, "total": 42, "totalPages": 3 }
+}
+```
+
+Pagination query params: `page` (default `1`) and `pageSize` (default `20`,
+max `100`).
+
+### Error envelope
+
+```json
+{ "error": { "code": "validation_error", "message": "o campo email é obrigatório" } }
+```
+
+Common codes: `bad_request`, `validation_error`, `unauthorized`, `forbidden`,
+`not_found`, `conflict`, `rate_limited`, `stripe_error`, `internal_error`.
+
+### Money and timestamps
+
+- All amounts are stored in **cents** (`int64`) and exposed both as reais
+  (`price`, `total`, `amount`, …) and as `*Cents` fields. Prefer the cents
+  fields for exact arithmetic.
+- Timestamps are ISO-8601. `scheduledAt` accepts RFC3339 and Dart/Flutter
+  variants; when no timezone is supplied the server's local timezone is used.
+
+---
+
+## Endpoints
+
+Roles: **public**, **auth** (any logged-in user), **customer**, **provider**.
+
+### System
+
+| Method | Path               | Auth   | Description |
+| ------ | ------------------ | ------ | ----------- |
+| GET    | `/healthz`         | public | Liveness. |
+| GET    | `/readyz`          | public | Readiness (pings DB). |
+| POST   | `/webhooks/stripe` | public | Stripe webhook (signature verified). |
+
+### Configuration & catalog
+
+| Method | Path                              | Auth   | Description |
+| ------ | --------------------------------- | ------ | ----------- |
+| GET    | `/api/v1/config`                  | public | Stripe/Google flags, publishable key, platform fee, payment methods. |
+| GET    | `/api/v1/catalog`                 | public | Services, add-ons and vehicle multipliers. |
+| GET    | `/api/v1/catalog/time-slots`      | public | Hourly slots 08:00–18:00 for `?date=YYYY-MM-DD` (closed Sundays). |
+| POST   | `/api/v1/catalog/coupons/validate`| public | Validate a coupon code. |
+| GET    | `/api/v1/providers`               | public | List providers; `?available=true` filters available ones. |
+| GET    | `/api/v1/providers/:id`           | public | Provider profile by user ID. |
+
+### Auth
+
+| Method | Path                          | Auth   | Description |
+| ------ | ----------------------------- | ------ | ----------- |
+| POST   | `/api/v1/auth/register`       | public | Create an account. |
+| POST   | `/api/v1/auth/login`          | public | Email/password login. |
+| POST   | `/api/v1/auth/google`         | public | Google ID token login. |
+| POST   | `/api/v1/auth/refresh`        | public | Rotate refresh token. |
+| POST   | `/api/v1/auth/logout`         | public | Revoke a refresh token. |
+| POST   | `/api/v1/auth/forgot-password`| public | Request a password reset. |
+| POST   | `/api/v1/auth/reset-password` | public | Reset the password with a token. |
+
+Auth routes are rate limited per IP (60 requests/minute).
+
+### Profile
+
+| Method | Path                               | Auth | Description |
+| ------ | ---------------------------------- | ---- | ----------- |
+| GET    | `/api/v1/users/me`                 | auth | Current user (includes provider profile when present). |
+| PATCH  | `/api/v1/users/me`                 | auth | Update name, phone or photo. |
+| POST   | `/api/v1/users/me/become-provider` | auth | Upgrade to provider and create/update the provider profile. |
+
+### Vehicles (customer data)
+
+| Method | Path                              | Auth | Description |
+| ------ | --------------------------------- | ---- | ----------- |
+| GET    | `/api/v1/vehicles`                | auth | List vehicles. |
+| POST   | `/api/v1/vehicles`                | auth | Create a vehicle. |
+| GET    | `/api/v1/vehicles/:id`            | auth | Get a vehicle. |
+| PUT    | `/api/v1/vehicles/:id`            | auth | Update a vehicle. |
+| DELETE | `/api/v1/vehicles/:id`            | auth | Delete a vehicle. |
+| POST   | `/api/v1/vehicles/:id/primary`    | auth | Mark as primary. |
+
+### Addresses
+
+| Method | Path                     | Auth | Description |
+| ------ | ------------------------ | ---- | ----------- |
+| GET    | `/api/v1/addresses`      | auth | List addresses. |
+| POST   | `/api/v1/addresses`      | auth | Create an address. |
+| GET    | `/api/v1/addresses/:id`  | auth | Get an address. |
+| PUT    | `/api/v1/addresses/:id`  | auth | Update an address. |
+| DELETE | `/api/v1/addresses/:id`  | auth | Delete an address. |
+| GET    | `/api/v1/cep/:cep`       | auth | Look up a Brazilian CEP via ViaCEP. |
+
+### Orders
+
+| Method | Path                                | Auth     | Description |
+| ------ | ----------------------------------- | -------- | ----------- |
+| GET    | `/api/v1/orders`                    | auth     | Customer: own orders. Provider: assigned orders. `?status=` filters. |
+| GET    | `/api/v1/orders/:id`                | auth     | Order details (customer, assigned provider or admin). |
+| POST   | `/api/v1/orders`                    | customer | Create an order (server-side pricing). |
+| POST   | `/api/v1/orders/:id/cancel`         | auth     | Cancel an active order. |
+| GET    | `/api/v1/orders/:id/review`         | auth     | Get the order review. |
+| POST   | `/api/v1/orders/:id/review`         | customer | Review a completed order. |
+| GET    | `/api/v1/orders/:id/payment`        | auth     | Get the payment for an order. |
+| POST   | `/api/v1/orders/:id/payment-intent` | customer | Create/reuse a Stripe intent (or cash record). |
+| POST   | `/api/v1/orders/:id/payment/confirm`| customer | Confirm the intent server-side (used for Pix). |
+
+### Provider
+
+| Method | Path                                  | Auth     | Description |
+| ------ | ------------------------------------- | -------- | ----------- |
+| GET    | `/api/v1/provider/me`                 | provider | Own provider profile. |
+| PATCH  | `/api/v1/provider/me`                 | provider | Update profile, location and photo. |
+| POST   | `/api/v1/provider/me/availability`    | provider | Toggle availability. |
+| GET    | `/api/v1/provider/earnings`           | provider | Earnings summary and payment list. |
+| POST   | `/api/v1/provider/connect/onboarding` | provider | Create Stripe Connect account + onboarding link. |
+| GET    | `/api/v1/provider/orders`             | provider | Assigned orders. |
+| GET    | `/api/v1/provider/orders/available`   | provider | Unassigned `requested` orders. |
+| POST   | `/api/v1/orders/:id/accept`           | provider | Accept a requested order. |
+| POST   | `/api/v1/orders/:id/advance`          | provider | Advance to the next status. |
+| PATCH  | `/api/v1/orders/:id/status`           | provider | Set a later status explicitly. |
+| POST   | `/api/v1/orders/:id/location`         | provider | Update live provider coordinates. |
+
+---
+
+## Domain model
+
+### Roles
+
+`customer`, `provider`, `admin`.
+
+### Order status
+
+`requested` → `accepted` → `onTheWay` → `arrived` → `washing` → `completed`
+(plus `cancelled`).
+
+- Providers accept only `requested`, unassigned orders while available.
+- Status must move forward; `advance` walks the happy path.
+- Customers may cancel only while `requested` or `accepted`.
+- Cancelling refunds a paid Stripe payment and marks cash payments refunded.
+- Completing an order settles the payment (cash is marked paid; card/Pix trigger
+  a Connect transfer).
+
+### Payment methods
+
+`pix`, `creditCard`, `cash`.
+
+### Payment states
+
+`pending`, `requires_action`, `processing`, `paid`, `failed`, `cancelled`,
+`refunded`.
+
+### Vehicle types
+
+`hatch`, `sedan`, `suv`, `pickup`, `van` (validated on vehicle and address
+payloads).
+
+### Address kinds
+
+`home`, `work`, `other`.
+
+### Pricing
+
+```
+price    = round(service.basePriceCents × vehicleMultiplier) + Σ addOn.priceCents
+discount = round(price × coupon.percent / 100)
+total    = price − discount
+```
+
+All arithmetic is done in cents. Example with the seeded data: Lavagem Completa
+(7000) for a sedan (×1.15) plus motor add-on (4000) = **12050** cents; with
+`BEMVINDO10` the discount is **1205** and the total is **10845** cents.
+
+---
+
+## Usage examples
+
+### Register
+
+```bash
+curl -X POST http://localhost:8080/api/v1/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Marina Almeida",
+    "email": "marina@example.com",
+    "phone": "11988887777",
+    "password": "secret123",
+    "role": "customer"
+  }'
+```
+
+```json
+{
+  "data": {
+    "user": {
+      "id": "…",
+      "name": "Marina Almeida",
+      "email": "marina@example.com",
+      "phone": "11988887777",
+      "role": "customer",
+      "emailVerified": false,
+      "createdAt": "2026-01-01T12:00:00Z"
+    },
+    "accessToken": "eyJ…",
+    "refreshToken": "0F3…",
+    "tokenType": "Bearer",
+    "expiresIn": 1800
+  }
+}
+```
+
+### Create an order
+
+```bash
+curl -X POST http://localhost:8080/api/v1/orders \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "vehicleId": "<vehicle id>",
+    "addressId": "<address id>",
+    "serviceId": "srv-completa",
+    "addOnIds": ["add-motor"],
+    "scheduledAt": "2026-01-05T10:00:00Z",
+    "paymentMethod": "pix",
+    "couponCode": "BEMVINDO10",
+    "notes": "Portão azul"
+  }'
+```
+
+The response is the full order, including `priceCents`, `discountCents`,
+`totalCents`, `status` (`requested`) and the computed `service`/`addOns`.
+
+### Create a Pix/card payment intent
+
+```bash
+curl -X POST http://localhost:8080/api/v1/orders/<order id>/payment-intent \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"method": "pix"}'
+```
+
+The response contains `payment`, `paymentIntentId`, `clientSecret`,
+`publishableKey` and (when applicable) `payment.nextAction` with the Pix QR
+code. For Pix, `POST /api/v1/orders/<order id>/payment/confirm` confirms the
+intent server-side.
+
+### Provider accepts and advances an order
+
+```bash
+curl -X POST http://localhost:8080/api/v1/provider/me/availability \
+  -H "Authorization: Bearer $PROVIDER_TOKEN" \
+  -H "Content-Type: application/json" -d '{"isAvailable": true}'
+
+curl -X POST http://localhost:8080/api/v1/orders/<order id>/accept \
+  -H "Authorization: Bearer $PROVIDER_TOKEN"
+
+# Move through onTheWay → arrived → washing → completed
+curl -X POST http://localhost:8080/api/v1/orders/<order id>/advance \
+  -H "Authorization: Bearer $PROVIDER_TOKEN"
+```
+
+---
+
+## Payments and Stripe
+
+Stripe is optional for local development. If `STRIPE_SECRET_KEY` is empty, card
+and Pix payment routes return `503 service_unavailable`, while cash orders still
+work fully.
+
+### Setup
+
+1. Create a Stripe account and copy the secret/publishable keys into `.env`.
+2. Enable **Connect Express** and set the onboarding return/refresh URLs (or let
+   them default from `FRONTEND_URL`).
+3. Configure a webhook endpoint pointing to `POST /webhooks/stripe` and copy the
+   signing secret into `STRIPE_WEBHOOK_SECRET`.
+
+For local development:
+
+```bash
+stripe listen --forward-to localhost:8080/webhooks/stripe
+```
+
+### Flow
+
+- **Card**: `POST /orders/:id/payment-intent` with `{"method":"creditCard"}`
+  returns a `clientSecret`; the client confirms with Stripe.js.
+- **Pix**: create the intent, then call `payment/confirm` to receive the QR code
+  in `payment.nextAction`.
+- **Cash**: a pending payment record is created automatically; it is marked paid
+  when the provider completes the order.
+
+### Provider payouts (Stripe Connect)
+
+1. The provider calls `POST /api/v1/provider/connect/onboarding` and is
+   redirected to the returned Stripe-hosted URL.
+2. Stripe sends `account.updated`; the API sets `stripeOnboarded` when charges
+   and payouts are enabled.
+3. When a paid order is completed, the API transfers the provider share
+   (`total − platform fee`) to the provider's Connect account and records the
+   transfer and payout timestamps.
+
+If the provider is not onboarded, settlement is skipped and logged; the earnings
+remain **pending** in `/api/v1/provider/earnings`. Cash earnings are reported as
+`cash_collected`.
+
+### Webhook events handled
+
+`payment_intent.succeeded`, `payment_intent.processing`,
+`payment_intent.payment_failed`, `payment_intent.canceled`,
+`payment_intent.requires_action`, `charge.refunded`, `account.updated`.
+
+Events are idempotent: each Stripe event ID is persisted in
+`stripe_webhook_events` and ignored on retry.
+
+---
+
+## Flutter integration notes
+
+- Mirror the response models from `internal/dto`; enum string values match the
+  Flutter `@JsonValue`s (`onTheWay`, `creditCard`, `pix`, `cash`, …).
+- Use `GET /api/v1/config` at startup to decide whether to show card/Pix
+  options and to obtain the Stripe publishable key.
+- Send `Authorization: Bearer <accessToken>` and refresh on `401` using the
+  stored refresh token. Persist only the refresh token securely.
+- Prefer `*Cents` fields for money calculations; the reais fields are provided
+  for display convenience.
+- `scheduledAt` accepts the ISO-8601 strings produced by Dart's
+  `DateTime.toIso8601String()`.
+- Use `/api/v1/catalog/time-slots?date=YYYY-MM-DD` to build the scheduling UI.
+
+---
+
+## Notes and limitations
+
+- Rate limiting is in-memory and per process; use a shared store (e.g. Redis)
+  for multi-instance deployments.
+- There is no e-mail provider wired in; password reset tokens are logged and
+  returned in non-production responses only.
+- Admin users are modeled but no admin-only routes are exposed yet.
+- MySQL is intentionally unsupported.

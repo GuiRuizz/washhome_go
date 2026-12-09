@@ -1,0 +1,11 @@
+$kind: http-request
+url: "{{baseUrl}}/api/v1/orders/{{orderId}}/location"
+method: POST
+body:
+  type: json
+  content: '{"lat":-23.59,"lng":-46.63}'
+auth:
+  type: bearer
+  credentials:
+    token: "{{providerToken}}"
+order: 9000

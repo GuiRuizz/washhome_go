@@ -1,0 +1,9 @@
+$kind: http-request
+name: Advance 3 -> washing
+url: "{{baseUrl}}/api/v1/orders/{{orderId}}/advance"
+method: POST
+auth:
+  type: bearer
+  credentials:
+    token: "{{providerToken}}"
+order: 7000

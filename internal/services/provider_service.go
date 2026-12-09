@@ -1,0 +1,143 @@
+package services
+
+import (
+	"context"
+	"errors"
+
+	"github.com/washhome/api/internal/dto"
+	"github.com/washhome/api/internal/httpx"
+	"github.com/washhome/api/internal/models"
+	"gorm.io/gorm"
+)
+
+type ProviderService struct {
+	db *gorm.DB
+}
+
+func NewProviderService(db *gorm.DB) *ProviderService {
+	return &ProviderService{db: db}
+}
+
+// List returns public provider profiles, optionally only those available now.
+func (s *ProviderService) List(ctx context.Context, availableOnly bool, page, pageSize int) ([]models.ProviderProfile, int64, error) {
+	query := s.db.WithContext(ctx).Model(&models.ProviderProfile{})
+	if availableOnly {
+		query = query.Where("is_available = ?", true)
+	}
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, httpx.Internal(err)
+	}
+	var profiles []models.ProviderProfile
+	if err := query.Preload("User").Order("rating desc, rating_count desc").
+		Offset((page - 1) * pageSize).Limit(pageSize).Find(&profiles).Error; err != nil {
+		return nil, 0, httpx.Internal(err)
+	}
+	return profiles, total, nil
+}
+
+func (s *ProviderService) GetByUserID(ctx context.Context, userID string) (*models.ProviderProfile, error) {
+	var profile models.ProviderProfile
+	if err := s.db.WithContext(ctx).Preload("User").Where("user_id = ?", userID).First(&profile).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, httpx.NotFound("prestador não encontrado")
+		}
+		return nil, httpx.Internal(err)
+	}
+	return &profile, nil
+}
+
+func (s *ProviderService) UpdateMine(ctx context.Context, userID string, req dto.UpdateProviderRequest) (*models.ProviderProfile, error) {
+	profile, err := s.GetByUserID(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	updates := map[string]interface{}{}
+	if req.Bio != nil {
+		updates["bio"] = *req.Bio
+	}
+	if req.Tools != nil {
+		updates["tools"] = *req.Tools
+	}
+	if req.Lat != nil {
+		updates["lat"] = *req.Lat
+	}
+	if req.Lng != nil {
+		updates["lng"] = *req.Lng
+	}
+	if req.IsAvailable != nil {
+		updates["is_available"] = *req.IsAvailable
+	}
+
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if len(updates) > 0 {
+			if err := tx.Model(profile).Updates(updates).Error; err != nil {
+				return err
+			}
+		}
+		if req.PhotoURL != nil {
+			if err := tx.Model(&models.User{}).Where("id = ?", userID).
+				Update("photo_url", *req.PhotoURL).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, httpx.Internal(err)
+	}
+	return s.GetByUserID(ctx, userID)
+}
+
+func (s *ProviderService) SetAvailability(ctx context.Context, userID string, available bool) (*models.ProviderProfile, error) {
+	if err := s.db.WithContext(ctx).Model(&models.ProviderProfile{}).
+		Where("user_id = ?", userID).Update("is_available", available).Error; err != nil {
+		return nil, httpx.Internal(err)
+	}
+	return s.GetByUserID(ctx, userID)
+}
+
+// Earnings summarizes completed orders and payout status for a provider.
+func (s *ProviderService) Earnings(ctx context.Context, providerID string) (*dto.EarningsSummary, error) {
+	var orders []models.Order
+	if err := s.db.WithContext(ctx).
+		Preload("Payment").
+		Where("provider_id = ? AND status = ?", providerID, models.OrderCompleted).
+		Order("completed_at desc").Find(&orders).Error; err != nil {
+		return nil, httpx.Internal(err)
+	}
+
+	summary := &dto.EarningsSummary{
+		Currency: "brl",
+		Payments: make([]dto.EarningsItem, 0, len(orders)),
+	}
+	for _, order := range orders {
+		if order.Payment == nil {
+			continue
+		}
+		payment := order.Payment
+		summary.CompletedOrders++
+		summary.TotalPlatformFee += dto.CentsToReais(payment.PlatformFeeCents)
+		if payment.PaidOutAt != nil || payment.Method == models.PaymentMethodCash {
+			summary.TotalEarned += dto.CentsToReais(payment.ProviderAmountCents)
+		} else {
+			summary.TotalPending += dto.CentsToReais(payment.ProviderAmountCents)
+		}
+		status := "pending"
+		if payment.PaidOutAt != nil {
+			status = "paid_out"
+		} else if payment.Method == models.PaymentMethodCash {
+			status = "cash_collected"
+		}
+		summary.Payments = append(summary.Payments, dto.EarningsItem{
+			OrderID:        order.ID,
+			Amount:         dto.CentsToReais(payment.AmountCents),
+			PlatformFee:    dto.CentsToReais(payment.PlatformFeeCents),
+			ProviderAmount: dto.CentsToReais(payment.ProviderAmountCents),
+			Status:         status,
+			CompletedAt:    order.CompletedAt,
+			PaidOutAt:      payment.PaidOutAt,
+		})
+	}
+	return summary, nil
+}

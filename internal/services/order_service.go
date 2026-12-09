@@ -1,0 +1,533 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"math"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/washhome/api/internal/dto"
+	"github.com/washhome/api/internal/httpx"
+	"github.com/washhome/api/internal/models"
+	"gorm.io/gorm"
+)
+
+type OrderService struct {
+	db      *gorm.DB
+	payment *PaymentService
+	catalog *CatalogService
+}
+
+func NewOrderService(db *gorm.DB, payment *PaymentService, catalog *CatalogService) *OrderService {
+	return &OrderService{db: db, payment: payment, catalog: catalog}
+}
+
+// Create calculates prices on the server and persists the order with its
+// add-ons. Prices are converted to cents to avoid floating point errors.
+func (s *OrderService) Create(ctx context.Context, customerID string, req dto.CreateOrderRequest) (*models.Order, error) {
+	var vehicle models.Vehicle
+	if err := s.db.WithContext(ctx).First(&vehicle, "id = ? AND user_id = ?", req.VehicleID, customerID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, httpx.NotFound("veículo não encontrado")
+		}
+		return nil, httpx.Internal(err)
+	}
+	var address models.Address
+	if err := s.db.WithContext(ctx).First(&address, "id = ? AND user_id = ?", req.AddressID, customerID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, httpx.NotFound("endereço não encontrado")
+		}
+		return nil, httpx.Internal(err)
+	}
+	var service models.Service
+	if err := s.db.WithContext(ctx).First(&service, "id = ? AND active = ?", req.ServiceID, true).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, httpx.NotFound("serviço não encontrado")
+		}
+		return nil, httpx.Internal(err)
+	}
+
+	scheduledAt := req.ScheduledAt.Time
+	if scheduledAt.IsZero() {
+		return nil, httpx.ValidationError("informe o horário do agendamento")
+	}
+	if !scheduledAt.After(time.Now()) {
+		return nil, httpx.ValidationError("o agendamento deve ser para o futuro")
+	}
+	if scheduledAt.Weekday() == time.Sunday {
+		return nil, httpx.ValidationError("não atendemos aos domingos")
+	}
+
+	multipliers, err := s.catalog.Multipliers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	multiplier, ok := multipliers[vehicle.Type]
+	if !ok {
+		return nil, httpx.ValidationError("tipo de veículo inválido")
+	}
+
+	var addOns []models.AddOn
+	if len(req.AddOnIDs) > 0 {
+		if err := s.db.WithContext(ctx).Where("id IN ? AND active = ?", req.AddOnIDs, true).Find(&addOns).Error; err != nil {
+			return nil, httpx.Internal(err)
+		}
+		if len(addOns) != len(uniqueStrings(req.AddOnIDs)) {
+			return nil, httpx.ValidationError("um ou mais adicionais são inválidos")
+		}
+	}
+
+	priceCents := int64(math.Round(float64(service.BasePriceCents) * multiplier))
+	addOnCents := int64(0)
+	orderAddOns := make([]models.OrderAddOn, 0, len(addOns))
+	for _, addOn := range addOns {
+		addOnCents += addOn.PriceCents
+		orderAddOns = append(orderAddOns, models.OrderAddOn{
+			AddOnID:    addOn.ID,
+			Name:       addOn.Name,
+			PriceCents: addOn.PriceCents,
+		})
+	}
+	priceCents += addOnCents
+
+	var coupon *models.Coupon
+	var discountCents int64
+	if strings.TrimSpace(req.CouponCode) != "" {
+		coupon, err = s.catalog.FindCoupon(ctx, req.CouponCode)
+		if err != nil {
+			return nil, err
+		}
+		if coupon == nil {
+			return nil, httpx.ValidationError("cupom inválido")
+		}
+		discountCents = int64(math.Round(float64(priceCents) * float64(coupon.Percent) / 100))
+	}
+	totalCents := priceCents - discountCents
+	if totalCents < 0 {
+		totalCents = 0
+	}
+
+	order := models.Order{
+		ID:            newOrderCode(),
+		CustomerID:    customerID,
+		VehicleID:     vehicle.ID,
+		AddressID:     address.ID,
+		ServiceID:     service.ID,
+		Status:        models.OrderRequested,
+		PaymentMethod: req.PaymentMethod,
+		PaymentStatus: models.PaymentPending,
+		ScheduledAt:   scheduledAt,
+		PriceCents:    priceCents,
+		DiscountCents: discountCents,
+		TotalCents:    totalCents,
+		Notes:         req.Notes,
+	}
+	if coupon != nil {
+		order.CouponCode = &coupon.Code
+	}
+
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&order).Error; err != nil {
+			return err
+		}
+		for i := range orderAddOns {
+			orderAddOns[i].OrderID = order.ID
+		}
+		if len(orderAddOns) > 0 {
+			if err := tx.Create(&orderAddOns).Error; err != nil {
+				return err
+			}
+		}
+		if coupon != nil {
+			if err := tx.Model(&models.Coupon{}).Where("id = ?", coupon.ID).
+				Update("used_count", gorm.Expr("used_count + 1")).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		if isUniqueViolation(err) {
+			return nil, httpx.Conflict("não foi possível gerar o pedido, tente novamente")
+		}
+		return nil, httpx.Internal(err)
+	}
+
+	if order.PaymentMethod == models.PaymentMethodCash {
+		if _, err := s.payment.CreateIntent(ctx, &order, models.PaymentMethodCash); err != nil {
+			slog.Warn("failed to create cash payment record", "order_id", order.ID, "error", err)
+		}
+	}
+
+	return s.Get(ctx, customerID, models.RoleCustomer, order.ID)
+}
+
+func (s *OrderService) ListForCustomer(ctx context.Context, customerID string, page, pageSize int, status string) ([]models.Order, int64, error) {
+	query := s.db.WithContext(ctx).Model(&models.Order{}).Where("customer_id = ?", customerID)
+	if status != "" {
+		query = query.Where("status = ?", status)
+	}
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, httpx.Internal(err)
+	}
+	var orders []models.Order
+	if err := s.withDetails(query).Order("created_at desc").
+		Offset((page - 1) * pageSize).Limit(pageSize).Find(&orders).Error; err != nil {
+		return nil, 0, httpx.Internal(err)
+	}
+	return orders, total, nil
+}
+
+func (s *OrderService) ListForProvider(ctx context.Context, providerID string, page, pageSize int, status string) ([]models.Order, int64, error) {
+	query := s.db.WithContext(ctx).Model(&models.Order{}).Where("provider_id = ?", providerID)
+	if status != "" {
+		query = query.Where("status = ?", status)
+	}
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, httpx.Internal(err)
+	}
+	var orders []models.Order
+	if err := s.withDetails(query).Order("created_at desc").
+		Offset((page - 1) * pageSize).Limit(pageSize).Find(&orders).Error; err != nil {
+		return nil, 0, httpx.Internal(err)
+	}
+	return orders, total, nil
+}
+
+// ListAvailable returns unassigned requests for providers.
+func (s *OrderService) ListAvailable(ctx context.Context, page, pageSize int) ([]models.Order, int64, error) {
+	query := s.db.WithContext(ctx).Model(&models.Order{}).
+		Where("status = ? AND provider_id IS NULL", models.OrderRequested)
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, httpx.Internal(err)
+	}
+	var orders []models.Order
+	if err := s.withDetails(query).Order("scheduled_at asc").
+		Offset((page - 1) * pageSize).Limit(pageSize).Find(&orders).Error; err != nil {
+		return nil, 0, httpx.Internal(err)
+	}
+	return orders, total, nil
+}
+
+func (s *OrderService) Get(ctx context.Context, userID string, role models.Role, orderID string) (*models.Order, error) {
+	var order models.Order
+	if err := s.withDetails(s.db.WithContext(ctx)).First(&order, "id = ?", orderID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, httpx.NotFound("pedido não encontrado")
+		}
+		return nil, httpx.Internal(err)
+	}
+	if !canAccessOrder(order, userID, role) {
+		return nil, httpx.Forbidden("você não tem acesso a este pedido")
+	}
+	return &order, nil
+}
+
+func (s *OrderService) Accept(ctx context.Context, providerID, orderID string) (*models.Order, error) {
+	var order models.Order
+	if err := s.db.WithContext(ctx).First(&order, "id = ?", orderID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, httpx.NotFound("pedido não encontrado")
+		}
+		return nil, httpx.Internal(err)
+	}
+	if order.ProviderID != nil {
+		if *order.ProviderID == providerID {
+			return s.Get(ctx, providerID, models.RoleProvider, orderID)
+		}
+		return nil, httpx.Conflict("pedido já aceito por outro prestador")
+	}
+	if order.Status != models.OrderRequested {
+		return nil, httpx.Conflict("pedido não está disponível para aceite")
+	}
+	var profile models.ProviderProfile
+	if err := s.db.WithContext(ctx).Where("user_id = ?", providerID).First(&profile).Error; err != nil {
+		return nil, httpx.Forbidden("conclua seu cadastro de prestador primeiro")
+	}
+	if !profile.IsAvailable {
+		return nil, httpx.Conflict("marque-se como disponível para aceitar pedidos")
+	}
+
+	now := time.Now()
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&models.Order{}).
+			Where("id = ? AND provider_id IS NULL AND status = ?", orderID, models.OrderRequested).
+			Updates(map[string]interface{}{
+				"provider_id": providerID,
+				"status":      models.OrderAccepted,
+				"accepted_at": now,
+			})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return httpx.Conflict("pedido já foi aceito")
+		}
+		return tx.Model(&models.Payment{}).Where("order_id = ?", orderID).
+			Update("provider_id", providerID).Error
+	})
+	if err != nil {
+		if appErr, ok := err.(*httpx.Error); ok {
+			return nil, appErr
+		}
+		return nil, httpx.Internal(err)
+	}
+	return s.Get(ctx, providerID, models.RoleProvider, orderID)
+}
+
+func (s *OrderService) Advance(ctx context.Context, providerID, orderID string) (*models.Order, error) {
+	var order models.Order
+	if err := s.db.WithContext(ctx).First(&order, "id = ?", orderID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, httpx.NotFound("pedido não encontrado")
+		}
+		return nil, httpx.Internal(err)
+	}
+	if err := ensureAssignedProvider(order, providerID); err != nil {
+		return nil, err
+	}
+	next, ok := order.Status.Next()
+	if !ok {
+		return nil, httpx.Conflict("pedido já está no estado final")
+	}
+	return s.applyStatus(ctx, &order, next)
+}
+
+func (s *OrderService) UpdateStatus(ctx context.Context, providerID, orderID string, target models.OrderStatus) (*models.Order, error) {
+	if !target.Valid() {
+		return nil, httpx.ValidationError("status inválido")
+	}
+	if target == models.OrderCancelled {
+		return s.Cancel(ctx, providerID, models.RoleProvider, orderID, "")
+	}
+	var order models.Order
+	if err := s.db.WithContext(ctx).First(&order, "id = ?", orderID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, httpx.NotFound("pedido não encontrado")
+		}
+		return nil, httpx.Internal(err)
+	}
+	if err := ensureAssignedProvider(order, providerID); err != nil {
+		return nil, err
+	}
+	if orderStatusIndex(target) <= orderStatusIndex(order.Status) {
+		return nil, httpx.Conflict("o status deve avançar na sequência do atendimento")
+	}
+	return s.applyStatus(ctx, &order, target)
+}
+
+func (s *OrderService) applyStatus(ctx context.Context, order *models.Order, target models.OrderStatus) (*models.Order, error) {
+	now := time.Now()
+	updates := map[string]interface{}{"status": target}
+	switch target {
+	case models.OrderWashing:
+		if order.StartedAt == nil {
+			updates["started_at"] = now
+		}
+	case models.OrderCompleted:
+		updates["completed_at"] = now
+	case models.OrderCancelled:
+		updates["cancelled_at"] = now
+	}
+	if err := s.db.WithContext(ctx).Model(order).Updates(updates).Error; err != nil {
+		return nil, httpx.Internal(err)
+	}
+	if target == models.OrderCompleted {
+		if err := s.payment.SettleOrder(ctx, order); err != nil {
+			slog.Error("failed to settle completed order", "order_id", order.ID, "error", err)
+		}
+	}
+	return s.Get(ctx, order.CustomerID, models.RoleAdmin, order.ID)
+}
+
+func (s *OrderService) UpdateLocation(ctx context.Context, providerID, orderID string, lat, lng float64) (*models.Order, error) {
+	var order models.Order
+	if err := s.db.WithContext(ctx).First(&order, "id = ?", orderID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, httpx.NotFound("pedido não encontrado")
+		}
+		return nil, httpx.Internal(err)
+	}
+	if err := ensureAssignedProvider(order, providerID); err != nil {
+		return nil, err
+	}
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&order).Updates(map[string]interface{}{
+			"provider_lat": lat,
+			"provider_lng": lng,
+		}).Error; err != nil {
+			return err
+		}
+		return tx.Model(&models.ProviderProfile{}).Where("user_id = ?", providerID).
+			Updates(map[string]interface{}{"lat": lat, "lng": lng}).Error
+	})
+	if err != nil {
+		return nil, httpx.Internal(err)
+	}
+	return s.Get(ctx, providerID, models.RoleProvider, orderID)
+}
+
+func (s *OrderService) Cancel(ctx context.Context, actorID string, role models.Role, orderID, reason string) (*models.Order, error) {
+	var order models.Order
+	if err := s.db.WithContext(ctx).First(&order, "id = ?", orderID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, httpx.NotFound("pedido não encontrado")
+		}
+		return nil, httpx.Internal(err)
+	}
+	if !canAccessOrder(order, actorID, role) {
+		return nil, httpx.Forbidden("você não tem acesso a este pedido")
+	}
+	if !order.Status.IsActive() {
+		return nil, httpx.Conflict("pedido já está finalizado")
+	}
+	if role == models.RoleCustomer && order.Status != models.OrderRequested && order.Status != models.OrderAccepted {
+		return nil, httpx.Conflict("não é possível cancelar após o prestador iniciar o deslocamento")
+	}
+
+	now := time.Now()
+	if err := s.db.WithContext(ctx).Model(&order).Updates(map[string]interface{}{
+		"status":              models.OrderCancelled,
+		"cancelled_at":        now,
+		"cancellation_reason": reason,
+	}).Error; err != nil {
+		return nil, httpx.Internal(err)
+	}
+	if err := s.payment.RefundOrder(ctx, order.ID); err != nil {
+		slog.Error("failed to refund cancelled order", "order_id", order.ID, "error", err)
+	}
+	return s.Get(ctx, actorID, role, order.ID)
+}
+
+func (s *OrderService) AddReview(ctx context.Context, customerID, orderID string, req dto.ReviewRequest) (*models.Review, error) {
+	var order models.Order
+	if err := s.db.WithContext(ctx).First(&order, "id = ? AND customer_id = ?", orderID, customerID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, httpx.NotFound("pedido não encontrado")
+		}
+		return nil, httpx.Internal(err)
+	}
+	if order.Status != models.OrderCompleted {
+		return nil, httpx.Conflict("só é possível avaliar pedidos concluídos")
+	}
+	if order.ProviderID == nil {
+		return nil, httpx.Conflict("pedido sem prestador")
+	}
+
+	var existing models.Review
+	err := s.db.WithContext(ctx).Where("order_id = ?", orderID).First(&existing).Error
+	if err == nil {
+		return nil, httpx.Conflict("pedido já avaliado")
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, httpx.Internal(err)
+	}
+
+	review := models.Review{
+		OrderID:    orderID,
+		CustomerID: customerID,
+		ProviderID: *order.ProviderID,
+		Rating:     req.Rating,
+		Tags:       req.Tags,
+		Comment:    req.Comment,
+	}
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&review).Error; err != nil {
+			return err
+		}
+		var profile models.ProviderProfile
+		if err := tx.Where("user_id = ?", *order.ProviderID).First(&profile).Error; err != nil {
+			return err
+		}
+		newCount := profile.RatingCount + 1
+		newRating := (profile.Rating*float64(profile.RatingCount) + float64(req.Rating)) / float64(newCount)
+		return tx.Model(&profile).Updates(map[string]interface{}{
+			"rating":       math.Round(newRating*100) / 100,
+			"rating_count": newCount,
+		}).Error
+	})
+	if err != nil {
+		return nil, httpx.Internal(err)
+	}
+	return &review, nil
+}
+
+func (s *OrderService) GetReview(ctx context.Context, orderID string) (*models.Review, error) {
+	var review models.Review
+	if err := s.db.WithContext(ctx).Where("order_id = ?", orderID).First(&review).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, httpx.NotFound("avaliação não encontrada")
+		}
+		return nil, httpx.Internal(err)
+	}
+	return &review, nil
+}
+
+func (s *OrderService) withDetails(db *gorm.DB) *gorm.DB {
+	return db.
+		Preload("Vehicle", func(d *gorm.DB) *gorm.DB { return d.Unscoped() }).
+		Preload("Address", func(d *gorm.DB) *gorm.DB { return d.Unscoped() }).
+		Preload("Service").
+		Preload("AddOns").
+		Preload("Provider.Provider").
+		Preload("Review").
+		Preload("Payment")
+}
+
+func canAccessOrder(order models.Order, userID string, role models.Role) bool {
+	switch role {
+	case models.RoleAdmin:
+		return true
+	case models.RoleProvider:
+		if order.ProviderID != nil && *order.ProviderID == userID {
+			return true
+		}
+		// Providers can inspect still-unassigned requests before accepting.
+		return order.ProviderID == nil && order.Status == models.OrderRequested
+	default:
+		return order.CustomerID == userID
+	}
+}
+
+func ensureAssignedProvider(order models.Order, providerID string) error {
+	if order.ProviderID == nil || *order.ProviderID != providerID {
+		return httpx.Forbidden("pedido não está atribuído a você")
+	}
+	return nil
+}
+
+func orderStatusIndex(status models.OrderStatus) int {
+	progression := []models.OrderStatus{
+		models.OrderRequested, models.OrderAccepted, models.OrderOnTheWay,
+		models.OrderArrived, models.OrderWashing, models.OrderCompleted,
+	}
+	for i, v := range progression {
+		if v == status {
+			return i
+		}
+	}
+	return -1
+}
+
+func newOrderCode() string {
+	return "WH-" + strings.ToUpper(strings.ReplaceAll(uuid.NewString(), "-", "")[:8])
+}
+
+func uniqueStrings(values []string) []string {
+	seen := make(map[string]struct{}, len(values))
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if _, ok := seen[v]; ok {
+			continue
+		}
+		seen[v] = struct{}{}
+		out = append(out, v)
+	}
+	return out
+}

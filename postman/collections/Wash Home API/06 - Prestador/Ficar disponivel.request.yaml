@@ -1,0 +1,11 @@
+$kind: http-request
+url: "{{baseUrl}}/api/v1/provider/me/availability"
+method: POST
+body:
+  type: json
+  content: '{"isAvailable":true}'
+auth:
+  type: bearer
+  credentials:
+    token: "{{providerToken}}"
+order: 2000

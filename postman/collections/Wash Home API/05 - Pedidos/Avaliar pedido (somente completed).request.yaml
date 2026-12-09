@@ -1,0 +1,11 @@
+$kind: http-request
+url: "{{baseUrl}}/api/v1/orders/{{orderId}}/review"
+method: POST
+body:
+  type: json
+  content: '{"rating":5,"tags":["pontual","cuidadoso"],"comment":"Excelente atendimento"}'
+auth:
+  type: bearer
+  credentials:
+    token: "{{customerToken}}"
+order: 6000

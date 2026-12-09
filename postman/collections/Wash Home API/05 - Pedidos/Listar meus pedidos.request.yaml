@@ -1,0 +1,8 @@
+$kind: http-request
+url: "{{baseUrl}}/api/v1/orders"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{customerToken}}"
+order: 2000

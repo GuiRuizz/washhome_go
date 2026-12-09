@@ -1,0 +1,9 @@
+$kind: http-request
+name: Advance 2 -> arrived
+url: "{{baseUrl}}/api/v1/orders/{{orderId}}/advance"
+method: POST
+auth:
+  type: bearer
+  credentials:
+    token: "{{providerToken}}"
+order: 6000

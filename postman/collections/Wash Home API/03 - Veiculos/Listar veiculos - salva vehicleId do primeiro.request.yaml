@@ -1,0 +1,15 @@
+$kind: http-request
+name: Listar veiculos -> salva vehicleId do primeiro
+url: "{{baseUrl}}/api/v1/vehicles"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{customerToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      const body = pm.response.json();
+      if (body.data && body.data.length) { pm.collectionVariables.set('vehicleId', body.data[0].id); }
+    language: text/javascript
+order: 1000

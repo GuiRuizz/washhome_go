@@ -1,0 +1,18 @@
+$kind: http-request
+name: Criar endereco -> salva newAddressId
+url: "{{baseUrl}}/api/v1/addresses"
+method: POST
+body:
+  type: json
+  content: '{"label":"Casa","kind":"home","street":"Rua das Acacias","number":"142","complement":"Apto 32","district":"Vila Mariana","city":"Sao Paulo","state":"SP","zip":"04020000","lat":-23.5896,"lng":-46.6357,"notes":"Portao azul","hasWaterAndPower":true}'
+auth:
+  type: bearer
+  credentials:
+    token: "{{customerToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      const body = pm.response.json();
+      if (body.data && body.data.id) { pm.collectionVariables.set('newAddressId', body.data.id); }
+    language: text/javascript
+order: 2000

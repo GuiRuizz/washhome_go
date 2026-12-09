@@ -1,0 +1,11 @@
+$kind: http-request
+url: "{{baseUrl}}/api/v1/vehicles/{{newVehicleId}}"
+method: PUT
+body:
+  type: json
+  content: '{"brand":"Honda","model":"Civic Touring","color":"Preto","plate":"ABC-1234","type":"sedan","isPrimary":true}'
+auth:
+  type: bearer
+  credentials:
+    token: "{{customerToken}}"
+order: 4000

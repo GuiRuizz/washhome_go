@@ -1,0 +1,12 @@
+$kind: http-request
+url: "{{baseUrl}}/api/v1/provider/me"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{providerToken}}"
+scripts:
+  - type: afterResponse
+    code: pm.collectionVariables.set('providerId', pm.response.json().data.id);
+    language: text/javascript
+order: 1000

@@ -1,0 +1,26 @@
+$kind: http-request
+name: Criar pedido -> salva orderId (preco calculado no servidor)
+url: "{{baseUrl}}/api/v1/orders"
+method: POST
+body:
+  type: json
+  content: '{"vehicleId":"{{vehicleId}}","addressId":"{{addressId}}","serviceId":"srv-completa","addOnIds":["add-motor"],"scheduledAt":"{{scheduledAt}}","paymentMethod":"cash","couponCode":"BEMVINDO10","notes":"Teste via Postman"}'
+auth:
+  type: bearer
+  credentials:
+    token: "{{customerToken}}"
+scripts:
+  - type: beforeRequest
+    code: |-
+      const d = new Date();
+      d.setDate(d.getDate() + 3);
+      d.setHours(10, 0, 0, 0);
+      while (d.getDay() === 0) { d.setDate(d.getDate() + 1); }
+      pm.collectionVariables.set('scheduledAt', d.toISOString());
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      const body = pm.response.json();
+      if (body.data && body.data.id) { pm.collectionVariables.set('orderId', body.data.id); }
+    language: text/javascript
+order: 1000

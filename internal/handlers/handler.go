@@ -1,0 +1,44 @@
+package handlers
+
+import (
+	"github.com/washhome/api/internal/config"
+	"github.com/washhome/api/internal/services"
+	"gorm.io/gorm"
+)
+
+// Handler groups all HTTP handlers and their dependencies.
+type Handler struct {
+	db       *gorm.DB
+	cfg      *config.Config
+	auth     *services.AuthService
+	catalog  *services.CatalogService
+	vehicles *services.VehicleService
+	address  *services.AddressService
+	orders   *services.OrderService
+	payments *services.PaymentService
+	provider *services.ProviderService
+}
+
+func New(
+	db *gorm.DB,
+	cfg *config.Config,
+	auth *services.AuthService,
+	catalog *services.CatalogService,
+	vehicles *services.VehicleService,
+	address *services.AddressService,
+	orders *services.OrderService,
+	payments *services.PaymentService,
+	provider *services.ProviderService,
+) *Handler {
+	return &Handler{
+		db:       db,
+		cfg:      cfg,
+		auth:     auth,
+		catalog:  catalog,
+		vehicles: vehicles,
+		address:  address,
+		orders:   orders,
+		payments: payments,
+		provider: provider,
+	}
+}

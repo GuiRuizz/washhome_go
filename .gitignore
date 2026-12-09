@@ -29,6 +29,13 @@ go.work.sum
 # env file
 .env
 
+# Local databases
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
 # Editor/IDE
 # .idea/
 # .vscode/

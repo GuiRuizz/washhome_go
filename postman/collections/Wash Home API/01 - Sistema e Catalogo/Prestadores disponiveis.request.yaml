@@ -1,0 +1,6 @@
+$kind: http-request
+url: "{{baseUrl}}/api/v1/providers?available=true"
+method: GET
+queryParams:
+  available: "true"
+order: 6000

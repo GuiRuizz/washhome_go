@@ -1,0 +1,18 @@
+$kind: http-request
+name: Criar veiculo -> salva newVehicleId
+url: "{{baseUrl}}/api/v1/vehicles"
+method: POST
+body:
+  type: json
+  content: '{"brand":"Honda","model":"Civic","color":"Prata","plate":"ABC-1234","type":"sedan","isPrimary":true}'
+auth:
+  type: bearer
+  credentials:
+    token: "{{customerToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      const body = pm.response.json();
+      if (body.data && body.data.id) { pm.collectionVariables.set('newVehicleId', body.data.id); }
+    language: text/javascript
+order: 2000

@@ -1,0 +1,136 @@
+package database
+
+import (
+	"log/slog"
+
+	"github.com/washhome/api/internal/models"
+	"github.com/washhome/api/internal/security"
+	"gorm.io/gorm"
+)
+
+// Seed inserts the reference catalog and demo accounts. It is idempotent and
+// safe to run on every startup.
+func Seed(db *gorm.DB) error {
+	services := []models.Service{
+		{ID: "srv-simples", Name: "Lavagem Simples", Description: "Lavagem externa, rodas e secagem", DurationMin: 40, BasePriceCents: 4000, Icon: "sparkle", Active: true},
+		{ID: "srv-completa", Name: "Lavagem Completa", Description: "Externa + aspiração e limpeza interna", DurationMin: 70, BasePriceCents: 7000, Icon: "sparkle", Active: true},
+		{ID: "srv-premium", Name: "Lavagem Premium", Description: "Completa + cera líquida e hidratação de plásticos", DurationMin: 100, BasePriceCents: 11000, Icon: "sparkle", Active: true},
+		{ID: "srv-detalhamento", Name: "Detalhamento", Description: "Polimento leve, vitrificação rápida e higienização", DurationMin: 180, BasePriceCents: 25000, Icon: "sparkle", Active: true},
+	}
+	for i := range services {
+		s := services[i]
+		if err := db.FirstOrCreate(&s, "id = ?", s.ID).Error; err != nil {
+			return err
+		}
+	}
+
+	addOns := []models.AddOn{
+		{ID: "add-motor", Name: "Limpeza de motor", PriceCents: 4000, Icon: "wrench", Active: true},
+		{ID: "add-ar", Name: "Higienização de ar-condicionado", PriceCents: 5000, Icon: "wind", Active: true},
+		{ID: "add-vidros", Name: "Cristalização de vidros", PriceCents: 6000, Icon: "drop", Active: true},
+		{ID: "add-bancos", Name: "Impermeabilização de bancos", PriceCents: 9000, Icon: "shieldCheck", Active: true},
+	}
+	for i := range addOns {
+		a := addOns[i]
+		if err := db.FirstOrCreate(&a, "id = ?", a.ID).Error; err != nil {
+			return err
+		}
+	}
+
+	multipliers := []models.VehicleMultiplier{
+		{Type: "hatch", Multiplier: 1.0},
+		{Type: "sedan", Multiplier: 1.15},
+		{Type: "suv", Multiplier: 1.3},
+		{Type: "pickup", Multiplier: 1.4},
+		{Type: "van", Multiplier: 1.5},
+	}
+	for i := range multipliers {
+		m := multipliers[i]
+		if err := db.FirstOrCreate(&m, "type = ?", m.Type).Error; err != nil {
+			return err
+		}
+	}
+
+	coupon := models.Coupon{Code: "BEMVINDO10", Percent: 10, Active: true}
+	if err := db.FirstOrCreate(&coupon, "code = ?", coupon.Code).Error; err != nil {
+		return err
+	}
+
+	if err := seedDemoAccounts(db); err != nil {
+		return err
+	}
+
+	slog.Info("catalog seeded")
+	return nil
+}
+
+func seedDemoAccounts(db *gorm.DB) error {
+	customer, err := findOrCreateDemoUser(db, models.RoleCustomer, "Marina Almeida", "demo@washhome.com", "(11) 98888-7777")
+	if err != nil {
+		return err
+	}
+	providerUser, err := findOrCreateDemoUser(db, models.RoleProvider, "Rafael Costa", "provider@washhome.com", "(11) 97777-6655")
+	if err != nil {
+		return err
+	}
+
+	profile := models.ProviderProfile{
+		UserID:      providerUser.ID,
+		Bio:         "Lavador profissional com 8 anos de experiência.",
+		Tools:       "Furgão equipado · produtos premium",
+		Rating:      4.9,
+		RatingCount: 42,
+		Lat:         -23.5960,
+		Lng:         -46.6410,
+		IsAvailable: true,
+		IsVerified:  true,
+	}
+	if err := db.FirstOrCreate(&profile, "user_id = ?", providerUser.ID).Error; err != nil {
+		return err
+	}
+
+	vehicle := models.Vehicle{
+		UserID: customer.ID, Brand: "Honda", Model: "Civic", Color: "Prata",
+		Plate: "ABC-1234", Type: "sedan", IsPrimary: true,
+	}
+	if err := db.FirstOrCreate(&vehicle, "user_id = ? AND plate = ?", customer.ID, vehicle.Plate).Error; err != nil {
+		return err
+	}
+
+	address := models.Address{
+		UserID: customer.ID, Label: "Casa", Kind: "home", Street: "Rua das Acácias",
+		Number: "142", Complement: "Apto 32", District: "Vila Mariana", City: "São Paulo",
+		State: "SP", Zip: "04020-000", Lat: -23.5896, Lng: -46.6357,
+		Notes: "Portão azul, ligar ao chegar", HasWaterAndPower: true,
+	}
+	if err := db.FirstOrCreate(&address, "user_id = ? AND zip = ? AND number = ?", customer.ID, address.Zip, address.Number).Error; err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func findOrCreateDemoUser(db *gorm.DB, role models.Role, name, email, phone string) (*models.User, error) {
+	var user models.User
+	err := db.Where("email = ?", email).First(&user).Error
+	if err == nil {
+		return &user, nil
+	}
+	if err != gorm.ErrRecordNotFound {
+		return nil, err
+	}
+
+	hash, err := security.HashPassword("123456")
+	if err != nil {
+		return nil, err
+	}
+	user = models.User{
+		Name: name, Email: email, Phone: phone, PasswordHash: hash,
+		Role: role, EmailVerified: true, Status: models.UserStatusActive,
+	}
+	if err := db.Create(&user).Error; err != nil {
+		return nil, err
+	}
+	slog.Info("demo account created", "email", email, "role", role)
+	return &user, nil
+}

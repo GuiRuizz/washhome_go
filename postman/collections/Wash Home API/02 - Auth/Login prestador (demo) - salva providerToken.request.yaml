@@ -1,0 +1,14 @@
+$kind: http-request
+name: Login prestador (demo) -> salva providerToken
+url: "{{baseUrl}}/api/v1/auth/login"
+method: POST
+body:
+  type: json
+  content: '{"email":"provider@washhome.com","password":"123456"}'
+scripts:
+  - type: afterResponse
+    code: |-
+      const body = pm.response.json();
+      pm.collectionVariables.set('providerToken', body.data.accessToken);
+    language: text/javascript
+order: 2000

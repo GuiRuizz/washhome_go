@@ -1,0 +1,11 @@
+$kind: http-request
+url: "{{baseUrl}}/api/v1/orders/{{orderId}}/cancel"
+method: POST
+body:
+  type: json
+  content: '{"reason":"Teste via Postman"}'
+auth:
+  type: bearer
+  credentials:
+    token: "{{customerToken}}"
+order: 5000

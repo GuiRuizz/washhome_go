@@ -1,0 +1,7 @@
+$kind: http-request
+url: "{{baseUrl}}/api/v1/catalog/coupons/validate"
+method: POST
+body:
+  type: json
+  content: '{"code":"BEMVINDO10"}'
+order: 5000

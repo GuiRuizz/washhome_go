@@ -1,0 +1,160 @@
+package dto
+
+import (
+	"time"
+
+	"github.com/washhome/api/internal/models"
+)
+
+// ---- Catalog ----
+
+type Service struct {
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	Description string  `json:"description"`
+	DurationMin int     `json:"durationMin"`
+	BasePrice   float64 `json:"basePrice"`
+	Icon        string  `json:"icon"`
+}
+
+type AddOn struct {
+	ID    string  `json:"id"`
+	Name  string  `json:"name"`
+	Price float64 `json:"price"`
+	Icon  string  `json:"icon"`
+}
+
+type CatalogResponse struct {
+	Services           []Service          `json:"services"`
+	AddOns             []AddOn            `json:"addOns"`
+	VehicleMultipliers map[string]float64 `json:"vehicleMultipliers"`
+}
+
+type TimeSlot struct {
+	Start     time.Time `json:"start"`
+	Available bool      `json:"available"`
+}
+
+type CouponValidateRequest struct {
+	Code string `json:"code" binding:"required,max=40"`
+}
+
+type CouponResult struct {
+	Valid   bool    `json:"valid"`
+	Rate    float64 `json:"rate"`
+	Message string  `json:"message"`
+}
+
+func FromService(s models.Service) Service {
+	return Service{
+		ID:          s.ID,
+		Name:        s.Name,
+		Description: s.Description,
+		DurationMin: s.DurationMin,
+		BasePrice:   CentsToReais(s.BasePriceCents),
+		Icon:        s.Icon,
+	}
+}
+
+func FromAddOn(a models.AddOn) AddOn {
+	return AddOn{ID: a.ID, Name: a.Name, Price: CentsToReais(a.PriceCents), Icon: a.Icon}
+}
+
+// ---- Vehicles ----
+
+type VehicleRequest struct {
+	Brand     string `json:"brand" binding:"required,max=60"`
+	Model     string `json:"model" binding:"required,max=60"`
+	Color     string `json:"color" binding:"required,max=40"`
+	Plate     string `json:"plate" binding:"required,max=12"`
+	Type      string `json:"type" binding:"required,oneof=hatch sedan suv pickup van"`
+	IsPrimary bool   `json:"isPrimary"`
+}
+
+type Vehicle struct {
+	ID        string    `json:"id"`
+	Brand     string    `json:"brand"`
+	Model     string    `json:"model"`
+	Color     string    `json:"color"`
+	Plate     string    `json:"plate"`
+	Type      string    `json:"type"`
+	IsPrimary bool      `json:"isPrimary"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+func FromVehicle(v models.Vehicle) Vehicle {
+	return Vehicle{
+		ID:        v.ID,
+		Brand:     v.Brand,
+		Model:     v.Model,
+		Color:     v.Color,
+		Plate:     v.Plate,
+		Type:      v.Type,
+		IsPrimary: v.IsPrimary,
+		CreatedAt: v.CreatedAt,
+	}
+}
+
+// ---- Addresses ----
+
+type AddressRequest struct {
+	Label            string  `json:"label" binding:"required,max=60"`
+	Kind             string  `json:"kind" binding:"required,oneof=home work other"`
+	Street           string  `json:"street" binding:"required,max=160"`
+	Number           string  `json:"number" binding:"required,max=20"`
+	Complement       string  `json:"complement" binding:"omitempty,max=80"`
+	District         string  `json:"district" binding:"required,max=80"`
+	City             string  `json:"city" binding:"required,max=80"`
+	State            string  `json:"state" binding:"required,len=2"`
+	Zip              string  `json:"zip" binding:"required"`
+	Lat              float64 `json:"lat" binding:"gte=-90,lte=90"`
+	Lng              float64 `json:"lng" binding:"gte=-180,lte=180"`
+	Notes            string  `json:"notes" binding:"omitempty,max=255"`
+	HasWaterAndPower bool    `json:"hasWaterAndPower"`
+}
+
+type Address struct {
+	ID               string    `json:"id"`
+	Label            string    `json:"label"`
+	Kind             string    `json:"kind"`
+	Street           string    `json:"street"`
+	Number           string    `json:"number"`
+	Complement       string    `json:"complement,omitempty"`
+	District         string    `json:"district"`
+	City             string    `json:"city"`
+	State            string    `json:"state"`
+	Zip              string    `json:"zip"`
+	Lat              float64   `json:"lat"`
+	Lng              float64   `json:"lng"`
+	Notes            string    `json:"notes,omitempty"`
+	HasWaterAndPower bool      `json:"hasWaterAndPower"`
+	CreatedAt        time.Time `json:"createdAt"`
+}
+
+type CepInfo struct {
+	Street   string `json:"street"`
+	District string `json:"district"`
+	City     string `json:"city"`
+	State    string `json:"state"`
+	Zip      string `json:"zip"`
+}
+
+func FromAddress(a models.Address) Address {
+	return Address{
+		ID:               a.ID,
+		Label:            a.Label,
+		Kind:             a.Kind,
+		Street:           a.Street,
+		Number:           a.Number,
+		Complement:       a.Complement,
+		District:         a.District,
+		City:             a.City,
+		State:            a.State,
+		Zip:              a.Zip,
+		Lat:              a.Lat,
+		Lng:              a.Lng,
+		Notes:            a.Notes,
+		HasWaterAndPower: a.HasWaterAndPower,
+		CreatedAt:        a.CreatedAt,
+	}
+}

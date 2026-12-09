@@ -1,0 +1,380 @@
+package router_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/washhome/api/internal/config"
+	"github.com/washhome/api/internal/database"
+	"github.com/washhome/api/internal/router"
+)
+
+// newTestServer boots the full API against a throwaway SQLite database with the
+// catalog and demo accounts seeded.
+func newTestServer(t *testing.T) (http.Handler, *config.Config) {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+
+	cfg := &config.Config{
+		Env:                "test",
+		Port:               "0",
+		DatabaseURL:        filepath.Join(t.TempDir(), "washhome-test.db"),
+		DBDriver:           "sqlite",
+		JWTSecret:          "test-secret-test-secret-test-secret",
+		AccessTokenTTL:     time.Hour,
+		RefreshTokenTTL:    24 * time.Hour,
+		ResetTokenTTL:      time.Hour,
+		StripeCurrency:     "brl",
+		PlatformFeePercent: 15,
+		FrontendURL:        "http://localhost:3000",
+		CORSOrigins:        []string{"*"},
+		LogLevel:           "error",
+		SeedDatabase:       true,
+	}
+
+	db, err := database.Open(cfg)
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("get sql database: %v", err)
+	}
+	// Close the handle before t.TempDir cleans up the SQLite file (Windows
+	// refuses to delete files that are still open).
+	t.Cleanup(func() { _ = sqlDB.Close() })
+
+	return router.New(db, cfg), cfg
+}
+
+func do(t *testing.T, h http.Handler, method, path, token string, body any, wantStatus int) map[string]any {
+	t.Helper()
+
+	var reader io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatalf("marshal body: %v", err)
+		}
+		reader = bytes.NewReader(raw)
+	}
+
+	req := httptest.NewRequest(method, path, reader)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != wantStatus {
+		t.Fatalf("%s %s: status %d, want %d; body=%s", method, path, rec.Code, wantStatus, rec.Body.String())
+	}
+	if rec.Body.Len() == 0 {
+		return nil
+	}
+
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("%s %s: decode response: %v; body=%s", method, path, err, rec.Body.String())
+	}
+	return out
+}
+
+func dataObject(t *testing.T, resp map[string]any) map[string]any {
+	t.Helper()
+	data, ok := resp["data"].(map[string]any)
+	if !ok {
+		t.Fatalf("response has no object data: %#v", resp)
+	}
+	return data
+}
+
+func dataArray(t *testing.T, resp map[string]any) []any {
+	t.Helper()
+	data, ok := resp["data"].([]any)
+	if !ok {
+		t.Fatalf("response has no array data: %#v", resp)
+	}
+	return data
+}
+
+func login(t *testing.T, h http.Handler, email, password string) map[string]any {
+	t.Helper()
+	return dataObject(t, do(t, h, http.MethodPost, "/api/v1/auth/login", "", map[string]any{
+		"email":    email,
+		"password": password,
+	}, http.StatusOK))
+}
+
+func accessToken(t *testing.T, data map[string]any) string {
+	t.Helper()
+	token, _ := data["accessToken"].(string)
+	if token == "" {
+		t.Fatalf("missing accessToken in %#v", data)
+	}
+	return token
+}
+
+func nextValidSchedule() string {
+	scheduled := time.Now().Add(48 * time.Hour).Truncate(time.Hour)
+	for scheduled.Weekday() == time.Sunday {
+		scheduled = scheduled.Add(24 * time.Hour)
+	}
+	return scheduled.Format(time.RFC3339)
+}
+
+func TestHealthAndPublicCatalog(t *testing.T) {
+	handler, _ := newTestServer(t)
+
+	health := do(t, handler, http.MethodGet, "/healthz", "", nil, http.StatusOK)
+	if dataObject(t, health)["status"] != "ok" {
+		t.Fatalf("unexpected health payload: %#v", health)
+	}
+	do(t, handler, http.MethodGet, "/readyz", "", nil, http.StatusOK)
+
+	catalog := dataObject(t, do(t, handler, http.MethodGet, "/api/v1/catalog", "", nil, http.StatusOK))
+	if services, _ := catalog["services"].([]any); len(services) != 4 {
+		t.Fatalf("expected 4 seeded services, got %#v", catalog["services"])
+	}
+	if addOns, _ := catalog["addOns"].([]any); len(addOns) != 4 {
+		t.Fatalf("expected 4 seeded add-ons, got %#v", catalog["addOns"])
+	}
+
+	coupon := dataObject(t, do(t, handler, http.MethodPost, "/api/v1/catalog/coupons/validate", "", map[string]any{
+		"code": "bemvindo10",
+	}, http.StatusOK))
+	if coupon["valid"] != true {
+		t.Fatalf("expected coupon to be valid: %#v", coupon)
+	}
+
+	configResp := dataObject(t, do(t, handler, http.MethodGet, "/api/v1/config", "", nil, http.StatusOK))
+	if configResp["stripeEnabled"] != false {
+		t.Fatalf("expected stripe to be disabled in tests: %#v", configResp)
+	}
+
+	providers := do(t, handler, http.MethodGet, "/api/v1/providers?available=true", "", nil, http.StatusOK)
+	if _, ok := providers["meta"]; !ok {
+		t.Fatalf("expected pagination meta: %#v", providers)
+	}
+	if len(dataArray(t, providers)) == 0 {
+		t.Fatal("expected at least one seeded provider")
+	}
+}
+
+func TestAuthLifecycle(t *testing.T) {
+	handler, _ := newTestServer(t)
+
+	registered := do(t, handler, http.MethodPost, "/api/v1/auth/register", "", map[string]any{
+		"name":     "Novo Cliente",
+		"email":    "novo@example.com",
+		"phone":    "11999990000",
+		"password": "secret123",
+	}, http.StatusCreated)
+	session := dataObject(t, registered)
+	token := accessToken(t, session)
+	if session["refreshToken"] == "" {
+		t.Fatal("expected refresh token on register")
+	}
+
+	me := dataObject(t, do(t, handler, http.MethodGet, "/api/v1/users/me", token, nil, http.StatusOK))
+	if me["email"] != "novo@example.com" {
+		t.Fatalf("unexpected user: %#v", me)
+	}
+
+	// Rotating refresh tokens: the new pair must work.
+	refreshed := dataObject(t, do(t, handler, http.MethodPost, "/api/v1/auth/refresh", "", map[string]any{
+		"refreshToken": session["refreshToken"],
+	}, http.StatusOK))
+	rotatedToken := accessToken(t, refreshed)
+
+	// Profile update.
+	updated := dataObject(t, do(t, handler, http.MethodPatch, "/api/v1/users/me", rotatedToken, map[string]any{
+		"name": "Novo Cliente Editado",
+	}, http.StatusOK))
+	if updated["name"] != "Novo Cliente Editado" {
+		t.Fatalf("profile not updated: %#v", updated)
+	}
+
+	// Password reset (the raw token is returned outside production).
+	forgot := dataObject(t, do(t, handler, http.MethodPost, "/api/v1/auth/forgot-password", "", map[string]any{
+		"email": "novo@example.com",
+	}, http.StatusOK))
+	resetToken, _ := forgot["resetToken"].(string)
+	if resetToken == "" {
+		t.Fatalf("expected reset token outside production: %#v", forgot)
+	}
+	do(t, handler, http.MethodPost, "/api/v1/auth/reset-password", "", map[string]any{
+		"token":       resetToken,
+		"newPassword": "newsecret123",
+	}, http.StatusOK)
+
+	login(t, handler, "novo@example.com", "newsecret123")
+
+	// Old password no longer works.
+	do(t, handler, http.MethodPost, "/api/v1/auth/login", "", map[string]any{
+		"email":    "novo@example.com",
+		"password": "secret123",
+	}, http.StatusUnauthorized)
+
+	// Logout revokes the refresh token.
+	do(t, handler, http.MethodPost, "/api/v1/auth/logout", "", map[string]any{
+		"refreshToken": refreshed["refreshToken"],
+	}, http.StatusNoContent)
+	do(t, handler, http.MethodPost, "/api/v1/auth/refresh", "", map[string]any{
+		"refreshToken": refreshed["refreshToken"],
+	}, http.StatusUnauthorized)
+}
+
+func TestBookingFlowEndToEnd(t *testing.T) {
+	handler, _ := newTestServer(t)
+
+	customer := login(t, handler, "demo@washhome.com", "123456")
+	customerToken := accessToken(t, customer)
+
+	// Seeded demo data already contains a vehicle and an address.
+	vehicles := dataArray(t, do(t, handler, http.MethodGet, "/api/v1/vehicles", customerToken, nil, http.StatusOK))
+	if len(vehicles) == 0 {
+		t.Fatal("expected a seeded vehicle for the demo customer")
+	}
+	vehicleID := vehicles[0].(map[string]any)["id"].(string)
+
+	addresses := dataArray(t, do(t, handler, http.MethodGet, "/api/v1/addresses", customerToken, nil, http.StatusOK))
+	if len(addresses) == 0 {
+		t.Fatal("expected a seeded address for the demo customer")
+	}
+	addressID := addresses[0].(map[string]any)["id"].(string)
+
+	// Vehicle CRUD on the customer account.
+	createdVehicle := dataObject(t, do(t, handler, http.MethodPost, "/api/v1/vehicles", customerToken, map[string]any{
+		"brand":     "Toyota",
+		"model":     "Corolla",
+		"color":     "Branco",
+		"plate":     "XYZ-9A99",
+		"type":      "sedan",
+		"isPrimary": false,
+	}, http.StatusCreated))
+	createdVehicleID := createdVehicle["id"].(string)
+	do(t, handler, http.MethodGet, "/api/v1/vehicles/"+createdVehicleID, customerToken, nil, http.StatusOK)
+	do(t, handler, http.MethodPut, "/api/v1/vehicles/"+createdVehicleID, customerToken, map[string]any{
+		"brand":     "Toyota",
+		"model":     "Corolla Cross",
+		"color":     "Preto",
+		"plate":     "XYZ-9A99",
+		"type":      "suv",
+		"isPrimary": false,
+	}, http.StatusOK)
+	do(t, handler, http.MethodPost, "/api/v1/vehicles/"+createdVehicleID+"/primary", customerToken, nil, http.StatusOK)
+
+	// Address CRUD on the customer account.
+	createdAddress := dataObject(t, do(t, handler, http.MethodPost, "/api/v1/addresses", customerToken, map[string]any{
+		"label":            "Trabalho",
+		"kind":             "work",
+		"street":           "Avenida Paulista",
+		"number":           "1000",
+		"district":         "Bela Vista",
+		"city":             "São Paulo",
+		"state":            "SP",
+		"zip":              "01310100",
+		"lat":              -23.5613,
+		"lng":              -46.6565,
+		"hasWaterAndPower": true,
+	}, http.StatusCreated))
+	createdAddressID := createdAddress["id"].(string)
+	do(t, handler, http.MethodGet, "/api/v1/addresses/"+createdAddressID, customerToken, nil, http.StatusOK)
+	do(t, handler, http.MethodDelete, "/api/v1/addresses/"+createdAddressID, customerToken, nil, http.StatusNoContent)
+
+	// Create the order. Price = (7000 * 1.15) + 4000 = 12050, minus 10% = 10845.
+	createdOrder := dataObject(t, do(t, handler, http.MethodPost, "/api/v1/orders", customerToken, map[string]any{
+		"vehicleId":     vehicleID,
+		"addressId":     addressID,
+		"serviceId":     "srv-completa",
+		"addOnIds":      []string{"add-motor"},
+		"scheduledAt":   nextValidSchedule(),
+		"paymentMethod": "cash",
+		"couponCode":    "BEMVINDO10",
+	}, http.StatusCreated))
+	orderID := createdOrder["id"].(string)
+	if got := createdOrder["priceCents"].(float64); got != 12050 {
+		t.Fatalf("unexpected price: %v", got)
+	}
+	if got := createdOrder["discountCents"].(float64); got != 1205 {
+		t.Fatalf("unexpected discount: %v", got)
+	}
+	if got := createdOrder["totalCents"].(float64); got != 10845 {
+		t.Fatalf("unexpected total: %v", got)
+	}
+
+	// A customer cannot accept orders.
+	do(t, handler, http.MethodPost, "/api/v1/orders/"+orderID+"/accept", customerToken, nil, http.StatusForbidden)
+
+	providerToken := accessToken(t, login(t, handler, "provider@washhome.com", "123456"))
+
+	available := dataArray(t, do(t, handler, http.MethodGet, "/api/v1/provider/orders/available", providerToken, nil, http.StatusOK))
+	if len(available) == 0 {
+		t.Fatal("expected the new order in the provider's available list")
+	}
+
+	accepted := dataObject(t, do(t, handler, http.MethodPost, "/api/v1/orders/"+orderID+"/accept", providerToken, nil, http.StatusOK))
+	if accepted["status"] != "accepted" {
+		t.Fatalf("unexpected status after accept: %#v", accepted["status"])
+	}
+
+	do(t, handler, http.MethodPost, "/api/v1/orders/"+orderID+"/location", providerToken, map[string]any{
+		"lat": -23.59,
+		"lng": -46.63,
+	}, http.StatusOK)
+
+	for _, want := range []string{"onTheWay", "arrived", "washing", "completed"} {
+		advanced := dataObject(t, do(t, handler, http.MethodPost, "/api/v1/orders/"+orderID+"/advance", providerToken, nil, http.StatusOK))
+		if advanced["status"] != want {
+			t.Fatalf("expected status %q, got %#v", want, advanced["status"])
+		}
+	}
+
+	// Cash is settled when the order completes.
+	order := dataObject(t, do(t, handler, http.MethodGet, "/api/v1/orders/"+orderID, customerToken, nil, http.StatusOK))
+	if order["paymentStatus"] != "paid" {
+		t.Fatalf("expected cash payment to be paid on completion: %#v", order["paymentStatus"])
+	}
+
+	// Review the completed order.
+	do(t, handler, http.MethodPost, "/api/v1/orders/"+orderID+"/review", customerToken, map[string]any{
+		"rating":  5,
+		"tags":    []string{"pontual", "cuidadoso"},
+		"comment": "Excelente atendimento",
+	}, http.StatusCreated)
+	review := dataObject(t, do(t, handler, http.MethodGet, "/api/v1/orders/"+orderID+"/review", customerToken, nil, http.StatusOK))
+	if review["rating"].(float64) != 5 {
+		t.Fatalf("unexpected review: %#v", review)
+	}
+
+	// Provider earnings include the completed order.
+	earnings := dataObject(t, do(t, handler, http.MethodGet, "/api/v1/provider/earnings", providerToken, nil, http.StatusOK))
+	if earnings["completedOrders"].(float64) < 1 {
+		t.Fatalf("expected at least one completed order: %#v", earnings)
+	}
+	if earnings["totalEarned"].(float64) <= 0 {
+		t.Fatalf("expected positive cash earnings: %#v", earnings)
+	}
+
+	// Provider profile and public listing.
+	profile := dataObject(t, do(t, handler, http.MethodGet, "/api/v1/provider/me", providerToken, nil, http.StatusOK))
+	providerID := profile["id"].(string)
+	do(t, handler, http.MethodGet, "/api/v1/providers/"+providerID, "", nil, http.StatusOK)
+
+	// Availability toggle.
+	do(t, handler, http.MethodPost, "/api/v1/provider/me/availability", providerToken, map[string]any{
+		"isAvailable": false,
+	}, http.StatusOK)
+}

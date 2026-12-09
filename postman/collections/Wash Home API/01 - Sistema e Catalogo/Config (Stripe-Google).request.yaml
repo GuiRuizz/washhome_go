@@ -1,0 +1,5 @@
+$kind: http-request
+name: Config (Stripe/Google)
+url: "{{baseUrl}}/api/v1/config"
+method: GET
+order: 3000

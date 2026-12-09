@@ -1,0 +1,25 @@
+$kind: collection
+description: |-
+  Collection da API Wash Home.
+
+  Como usar:
+  1. Rode a API (go run ./cmd/api) e ajuste a variavel baseUrl se necessario (ex.: http://localhost:8090).
+  2. Execute na ordem: Auth -> Veiculos -> Enderecos -> Pedidos -> Prestador.
+  3. Login cliente (demo) e Login prestador (demo) salvam os tokens automaticamente.
+  4. List/Create de veiculos e enderecos salvam os IDs; Create Order salva orderId.
+  5. Para concluir o pedido, envie os 4 requests de Advance em sequencia e depois avalie.
+
+  Contas demo: demo@washhome.com / 123456 (cliente) e provider@washhome.com / 123456 (prestador).
+variables:
+  baseUrl: http://localhost:8080
+  customerToken: ""
+  providerToken: ""
+  refreshToken: ""
+  newUserToken: ""
+  vehicleId: ""
+  newVehicleId: ""
+  addressId: ""
+  newAddressId: ""
+  orderId: ""
+  providerId: ""
+  scheduledAt: ""

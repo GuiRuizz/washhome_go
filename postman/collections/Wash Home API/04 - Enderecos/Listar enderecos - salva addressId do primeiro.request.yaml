@@ -1,0 +1,15 @@
+$kind: http-request
+name: Listar enderecos -> salva addressId do primeiro
+url: "{{baseUrl}}/api/v1/addresses"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{customerToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      const body = pm.response.json();
+      if (body.data && body.data.length) { pm.collectionVariables.set('addressId', body.data[0].id); }
+    language: text/javascript
+order: 1000

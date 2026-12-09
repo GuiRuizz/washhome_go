@@ -1,0 +1,15 @@
+$kind: http-request
+name: Refresh token -> rotaciona tokens
+url: "{{baseUrl}}/api/v1/auth/refresh"
+method: POST
+body:
+  type: json
+  content: '{"refreshToken":"{{refreshToken}}"}'
+scripts:
+  - type: afterResponse
+    code: |-
+      const body = pm.response.json();
+      pm.collectionVariables.set('customerToken', body.data.accessToken);
+      pm.collectionVariables.set('refreshToken', body.data.refreshToken);
+    language: text/javascript
+order: 5000

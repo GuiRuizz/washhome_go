@@ -1,0 +1,9 @@
+$kind: http-request
+name: Advance 4 -> completed (liquida pagamento)
+url: "{{baseUrl}}/api/v1/orders/{{orderId}}/advance"
+method: POST
+auth:
+  type: bearer
+  credentials:
+    token: "{{providerToken}}"
+order: 8000

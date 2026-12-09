@@ -1,0 +1,160 @@
+package models
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+type OrderStatus string
+
+const (
+	OrderRequested OrderStatus = "requested"
+	OrderAccepted  OrderStatus = "accepted"
+	OrderOnTheWay  OrderStatus = "onTheWay"
+	OrderArrived   OrderStatus = "arrived"
+	OrderWashing   OrderStatus = "washing"
+	OrderCompleted OrderStatus = "completed"
+	OrderCancelled OrderStatus = "cancelled"
+)
+
+var orderProgression = []OrderStatus{
+	OrderRequested,
+	OrderAccepted,
+	OrderOnTheWay,
+	OrderArrived,
+	OrderWashing,
+	OrderCompleted,
+}
+
+// Valid reports whether s is a known order status.
+func (s OrderStatus) Valid() bool {
+	for _, v := range orderProgression {
+		if v == s {
+			return true
+		}
+	}
+	return s == OrderCancelled
+}
+
+// Next returns the next status in the happy path.
+func (s OrderStatus) Next() (OrderStatus, bool) {
+	for i, v := range orderProgression {
+		if v == s && i < len(orderProgression)-1 {
+			return orderProgression[i+1], true
+		}
+	}
+	return "", false
+}
+
+func (s OrderStatus) IsActive() bool {
+	switch s {
+	case OrderRequested, OrderAccepted, OrderOnTheWay, OrderArrived, OrderWashing:
+		return true
+	default:
+		return false
+	}
+}
+
+type PaymentMethod string
+
+const (
+	PaymentMethodPix        PaymentMethod = "pix"
+	PaymentMethodCreditCard PaymentMethod = "creditCard"
+	PaymentMethodCash       PaymentMethod = "cash"
+)
+
+func (m PaymentMethod) Valid() bool {
+	switch m {
+	case PaymentMethodPix, PaymentMethodCreditCard, PaymentMethodCash:
+		return true
+	default:
+		return false
+	}
+}
+
+type PaymentState string
+
+const (
+	PaymentPending        PaymentState = "pending"
+	PaymentRequiresAction PaymentState = "requires_action"
+	PaymentProcessing     PaymentState = "processing"
+	PaymentPaid           PaymentState = "paid"
+	PaymentFailed         PaymentState = "failed"
+	PaymentCancelled      PaymentState = "cancelled"
+	PaymentRefunded       PaymentState = "refunded"
+)
+
+// Order is a wash booking made by a customer.
+type Order struct {
+	ID                 string        `gorm:"type:varchar(24);primaryKey" json:"id"`
+	CustomerID         string        `gorm:"type:char(36);not null;index" json:"customerId"`
+	ProviderID         *string       `gorm:"type:char(36);index" json:"providerId"`
+	VehicleID          string        `gorm:"type:char(36);not null" json:"vehicleId"`
+	AddressID          string        `gorm:"type:char(36);not null" json:"addressId"`
+	ServiceID          string        `gorm:"type:varchar(60);not null" json:"serviceId"`
+	Status             OrderStatus   `gorm:"size:20;not null;default:'requested';index" json:"status"`
+	PaymentMethod      PaymentMethod `gorm:"size:20;not null" json:"paymentMethod"`
+	PaymentStatus      PaymentState  `gorm:"size:24;not null;default:'pending';index" json:"paymentStatus"`
+	ScheduledAt        time.Time     `gorm:"not null;index" json:"scheduledAt"`
+	PriceCents         int64         `gorm:"not null" json:"priceCents"`
+	DiscountCents      int64         `gorm:"not null;default:0" json:"discountCents"`
+	TotalCents         int64         `gorm:"not null" json:"totalCents"`
+	CouponCode         *string       `gorm:"size:40" json:"couponCode"`
+	Notes              string        `gorm:"size:500" json:"notes"`
+	ProviderLat        float64       `json:"providerLat"`
+	ProviderLng        float64       `json:"providerLng"`
+	AcceptedAt         *time.Time    `json:"acceptedAt"`
+	StartedAt          *time.Time    `json:"startedAt"`
+	CompletedAt        *time.Time    `json:"completedAt"`
+	CancelledAt        *time.Time    `json:"cancelledAt"`
+	CancellationReason string        `gorm:"size:255" json:"cancellationReason"`
+	CreatedAt          time.Time     `json:"createdAt"`
+	UpdatedAt          time.Time     `json:"updatedAt"`
+
+	Vehicle  *Vehicle     `gorm:"foreignKey:VehicleID" json:"vehicle,omitempty"`
+	Address  *Address     `gorm:"foreignKey:AddressID" json:"address,omitempty"`
+	Service  *Service     `gorm:"foreignKey:ServiceID" json:"service,omitempty"`
+	Customer *User        `gorm:"foreignKey:CustomerID" json:"customer,omitempty"`
+	Provider *User        `gorm:"foreignKey:ProviderID" json:"provider,omitempty"`
+	AddOns   []OrderAddOn `gorm:"foreignKey:OrderID" json:"addOns"`
+	Payment  *Payment     `gorm:"foreignKey:OrderID" json:"payment,omitempty"`
+	Review   *Review      `gorm:"foreignKey:OrderID" json:"review,omitempty"`
+}
+
+// OrderAddOn stores a price snapshot of an add-on used by an order.
+type OrderAddOn struct {
+	ID         string    `gorm:"type:char(36);primaryKey" json:"id"`
+	OrderID    string    `gorm:"type:varchar(24);not null;index" json:"orderId"`
+	AddOnID    string    `gorm:"type:varchar(60);not null" json:"addOnId"`
+	Name       string    `gorm:"size:120;not null" json:"name"`
+	PriceCents int64     `gorm:"not null" json:"priceCents"`
+	CreatedAt  time.Time `json:"createdAt"`
+}
+
+func (o *OrderAddOn) BeforeCreate(_ *gorm.DB) error {
+	if o.ID == "" {
+		o.ID = uuid.NewString()
+	}
+	return nil
+}
+
+// Review is the rating a customer leaves after a completed order.
+type Review struct {
+	ID         string    `gorm:"type:char(36);primaryKey" json:"id"`
+	OrderID    string    `gorm:"type:varchar(24);uniqueIndex;not null" json:"orderId"`
+	CustomerID string    `gorm:"type:char(36);not null;index" json:"customerId"`
+	ProviderID string    `gorm:"type:char(36);not null;index" json:"providerId"`
+	Rating     int       `gorm:"not null" json:"rating"`
+	Tags       []string  `gorm:"serializer:json" json:"tags"`
+	Comment    string    `gorm:"size:500" json:"comment"`
+	CreatedAt  time.Time `json:"createdAt"`
+}
+
+func (r *Review) BeforeCreate(_ *gorm.DB) error {
+	if r.ID == "" {
+		r.ID = uuid.NewString()
+	}
+	return nil
+}
