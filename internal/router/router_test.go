@@ -378,3 +378,55 @@ func TestBookingFlowEndToEnd(t *testing.T) {
 		"isAvailable": false,
 	}, http.StatusOK)
 }
+
+func TestAdminStats(t *testing.T) {
+	handler, _ := newTestServer(t)
+
+	customerToken := accessToken(t, login(t, handler, "demo@washhome.com", "123456"))
+	providerToken := accessToken(t, login(t, handler, "provider@washhome.com", "123456"))
+	adminToken := accessToken(t, login(t, handler, "admin@washhome.com", "123456"))
+
+	do(t, handler, http.MethodGet, "/api/v1/admin/stats", customerToken, nil, http.StatusForbidden)
+	do(t, handler, http.MethodGet, "/api/v1/admin/stats", providerToken, nil, http.StatusForbidden)
+	do(t, handler, http.MethodGet, "/api/v1/admin/stats?groupBy=year", adminToken, nil, http.StatusBadRequest)
+	do(t, handler, http.MethodGet, "/api/v1/admin/stats?from=2026-02-10&to=2026-02-01", adminToken, nil, http.StatusBadRequest)
+
+	vehicleID := dataArray(t, do(t, handler, http.MethodGet, "/api/v1/vehicles", customerToken, nil, http.StatusOK))[0].(map[string]any)["id"]
+	addressID := dataArray(t, do(t, handler, http.MethodGet, "/api/v1/addresses", customerToken, nil, http.StatusOK))[0].(map[string]any)["id"]
+	newOrder := func() string {
+		return dataObject(t, do(t, handler, http.MethodPost, "/api/v1/orders", customerToken, map[string]any{
+			"vehicleId": vehicleID, "addressId": addressID, "serviceId": "srv-completa",
+			"addOnIds": []string{"add-motor"}, "scheduledAt": nextValidSchedule(),
+			"paymentMethod": "cash", "couponCode": "BEMVINDO10",
+		}, http.StatusCreated))["id"].(string)
+	}
+
+	// One completed order (10845 cents), one cancelled.
+	completed := newOrder()
+	do(t, handler, http.MethodPost, "/api/v1/orders/"+completed+"/accept", providerToken, nil, http.StatusOK)
+	for i := 0; i < 4; i++ {
+		do(t, handler, http.MethodPost, "/api/v1/orders/"+completed+"/advance", providerToken, nil, http.StatusOK)
+	}
+	cancelled := newOrder()
+	do(t, handler, http.MethodPost, "/api/v1/orders/"+cancelled+"/cancel", customerToken, map[string]any{}, http.StatusOK)
+
+	stats := dataObject(t, do(t, handler, http.MethodGet, "/api/v1/admin/stats?groupBy=week", adminToken, nil, http.StatusOK))
+	totals := stats["totals"].(map[string]any)
+	if totals["orders"].(float64) != 2 || totals["completed"].(float64) != 1 || totals["cancelled"].(float64) != 1 {
+		t.Fatalf("unexpected totals: %#v", totals)
+	}
+	if totals["revenueCents"].(float64) != 10845 || totals["averageTicket"].(float64) != 108.45 {
+		t.Fatalf("unexpected revenue: %#v", totals)
+	}
+	var seriesOrders float64
+	for _, p := range stats["series"].([]any) {
+		seriesOrders += p.(map[string]any)["orders"].(float64)
+	}
+	if seriesOrders != 2 {
+		t.Fatalf("series should add up to 2 orders, got %v", seriesOrders)
+	}
+	top := stats["topWashers"].([]any)
+	if len(top) != 1 || top[0].(map[string]any)["completedOrders"].(float64) != 1 {
+		t.Fatalf("unexpected top washers: %#v", top)
+	}
+}

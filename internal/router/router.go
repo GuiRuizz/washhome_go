@@ -28,7 +28,8 @@ func New(db *gorm.DB, cfg *config.Config) *gin.Engine {
 	addresses := services.NewAddressService(db)
 	orders := services.NewOrderService(db, payments, catalog)
 	providers := services.NewProviderService(db)
-	h := handlers.New(db, cfg, authService, catalog, vehicles, addresses, orders, payments, providers)
+	admin := services.NewAdminService(db, cfg)
+	h := handlers.New(db, cfg, authService, catalog, vehicles, addresses, orders, payments, providers, admin)
 
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery(), middleware.RequestID(), middleware.CORS(cfg.CORSOrigins))
@@ -111,6 +112,11 @@ func New(db *gorm.DB, cfg *config.Config) *gin.Engine {
 	providerOrders.POST("/:id/advance", h.AdvanceOrder)
 	providerOrders.PATCH("/:id/status", h.UpdateOrderStatus)
 	providerOrders.POST("/:id/location", h.UpdateOrderLocation)
+
+	// ---- Admin-only ----
+	adminGroup := protected.Group("/admin")
+	adminGroup.Use(middleware.RequireRole(models.RoleAdmin))
+	adminGroup.GET("/stats", h.AdminStats)
 
 	r.NoRoute(func(c *gin.Context) {
 		httpx.RespondError(c, httpx.NewError(http.StatusNotFound, "route_not_found", "rota não encontrada"))

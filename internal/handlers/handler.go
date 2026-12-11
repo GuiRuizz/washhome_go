@@ -17,6 +17,7 @@ type Handler struct {
 	orders   *services.OrderService
 	payments *services.PaymentService
 	provider *services.ProviderService
+	admin    *services.AdminService
 }
 
 func New(
@@ -29,6 +30,7 @@ func New(
 	orders *services.OrderService,
 	payments *services.PaymentService,
 	provider *services.ProviderService,
+	admin *services.AdminService,
 ) *Handler {
 	return &Handler{
 		db:       db,
@@ -40,5 +42,6 @@ func New(
 		orders:   orders,
 		payments: payments,
 		provider: provider,
+		admin:    admin,
 	}
 }

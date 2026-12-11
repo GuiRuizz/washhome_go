@@ -73,6 +73,9 @@ func seedDemoAccounts(db *gorm.DB) error {
 	if err != nil {
 		return err
 	}
+	if _, err := findOrCreateDemoUser(db, models.RoleAdmin, "Admin Wash Home", "admin@washhome.com", "(11) 90000-0000"); err != nil {
+		return err
+	}
 
 	profile := models.ProviderProfile{
 		UserID:      providerUser.ID,

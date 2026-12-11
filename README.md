@@ -132,11 +132,24 @@ idempotent and inserts:
 - **Demo accounts**
   - Customer: `demo@washhome.com` / `123456` (with a seeded vehicle and address)
   - Provider: `provider@washhome.com` / `123456`
+  - Admin: `admin@washhome.com` / `123456`
 
 To start fresh with SQLite, stop the server and delete `washhome.db` (plus the
 `-shm`/`-wal` files). Disable seeding with `SEED_DATABASE=false`.
 
 ### PostgreSQL
+
+A local PostgreSQL 17 is provided by `docker-compose.yml` (host port 5440,
+override with `POSTGRES_PORT`):
+
+```bash
+docker compose up -d
+export DB_DRIVER=postgres
+export DATABASE_URL="postgres://washhome:washhome@localhost:5440/washhome?sslmode=disable"
+go run ./cmd/api
+```
+
+Or with your own server:
 
 ```bash
 export DB_DRIVER=postgres
@@ -316,6 +329,12 @@ Auth routes are rate limited per IP (60 requests/minute).
 | POST   | `/api/v1/orders/:id/advance`          | provider | Advance to the next status. |
 | PATCH  | `/api/v1/orders/:id/status`           | provider | Set a later status explicitly. |
 | POST   | `/api/v1/orders/:id/location`         | provider | Update live provider coordinates. |
+
+### Admin
+
+| Method | Path                  | Auth  | Description |
+| ------ | --------------------- | ----- | ----------- |
+| GET    | `/api/v1/admin/stats` | admin | Orders, revenue (completed orders) and top washers. Query: `from`, `to` (`YYYY-MM-DD`, default last 30 days, max 2 years) and `groupBy` (`day` \| `week` \| `month`, weeks start on Monday). |
 
 ---
 
@@ -533,5 +552,5 @@ Events are idempotent: each Stripe event ID is persisted in
   for multi-instance deployments.
 - There is no e-mail provider wired in; password reset tokens are logged and
   returned in non-production responses only.
-- Admin users are modeled but no admin-only routes are exposed yet.
+- The only admin route is `/admin/stats`; there is no user management yet.
 - MySQL is intentionally unsupported.
