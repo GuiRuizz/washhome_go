@@ -22,8 +22,9 @@ type LoginRequest struct {
 }
 
 type GoogleAuthRequest struct {
-	IDToken string      `json:"idToken" binding:"required"`
-	Role    models.Role `json:"role" binding:"omitempty,oneof=customer provider"`
+	IDToken string `json:"idToken" binding:"required"`
+	// Optional; only "customer" is accepted (Google sign-in is customers only).
+	Role models.Role `json:"role" binding:"omitempty,oneof=customer provider"`
 }
 
 type RefreshRequest struct {

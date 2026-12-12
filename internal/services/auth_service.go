@@ -105,9 +105,13 @@ func (s *AuthService) Login(ctx context.Context, req dto.LoginRequest) (*AuthRes
 }
 
 // LoginWithGoogle validates a Google ID token and creates/links the account.
+// Google sign-in is for customers only: Washers and admins use e-mail and password.
 func (s *AuthService) LoginWithGoogle(ctx context.Context, idToken string, requestedRole models.Role) (*AuthResult, error) {
 	if !s.cfg.GoogleEnabled() {
 		return nil, httpx.ServiceUnavailable("login com Google não configurado")
+	}
+	if requestedRole != "" && requestedRole != models.RoleCustomer {
+		return nil, httpx.Forbidden(errGoogleCustomersOnly)
 	}
 	identity, err := VerifyGoogleIDToken(ctx, idToken, s.cfg.GoogleClientIDs)
 	if err != nil {
@@ -122,6 +126,9 @@ func (s *AuthService) LoginWithGoogle(ctx context.Context, idToken string, reque
 	err = s.db.WithContext(ctx).Preload("Provider").Where("google_id = ? OR email = ?", identity.Subject, email).First(&user).Error
 	switch {
 	case err == nil:
+		if user.Role != models.RoleCustomer {
+			return nil, httpx.Forbidden(errGoogleCustomersOnly)
+		}
 		if user.GoogleID == nil {
 			user.GoogleID = &identity.Subject
 			if user.PhotoURL == "" {
@@ -139,10 +146,7 @@ func (s *AuthService) LoginWithGoogle(ctx context.Context, idToken string, reque
 			}
 		}
 	case errors.Is(err, gorm.ErrRecordNotFound):
-		role := requestedRole
-		if role == "" {
-			role = models.RoleCustomer
-		}
+		role := models.RoleCustomer
 		name := identity.Name
 		if strings.TrimSpace(name) == "" {
 			name = strings.Split(email, "@")[0]
@@ -183,6 +187,8 @@ func (s *AuthService) LoginWithGoogle(ctx context.Context, idToken string, reque
 	}
 	return s.issueTokens(ctx, &user)
 }
+
+const errGoogleCustomersOnly = "o login com Google é só para clientes; Washers e administradores entram com e-mail e senha"
 
 func (s *AuthService) Refresh(ctx context.Context, rawToken string) (*AuthResult, error) {
 	hash := security.HashToken(rawToken)
