@@ -91,7 +91,9 @@ func (s *PaymentService) CreateIntent(ctx context.Context, order *models.Order, 
 		switch existing.Status {
 		case models.PaymentPaid, models.PaymentRefunded:
 			return nil, httpx.Conflict("pedido já pago")
-		case models.PaymentRequiresAction, models.PaymentProcessing:
+		case models.PaymentPending, models.PaymentRequiresAction, models.PaymentProcessing:
+			// Reuse the open intent (e.g. the customer reopened the payment screen)
+			// instead of cancelling it and creating a new one on every visit.
 			if existing.StripePaymentIntentID != "" && existing.Method == method {
 				return &IntentResult{Payment: existing}, nil
 			}
@@ -201,6 +203,35 @@ func (s *PaymentService) ConfirmIntent(ctx context.Context, orderID string) (*In
 		return nil, httpx.Internal(err)
 	}
 	return &IntentResult{Payment: updated, Intent: pi, NextAction: marshalNextAction(pi.NextAction)}, nil
+}
+
+// SyncPayment returns the order payment, first refreshing an open Stripe intent
+// from the API. Webhooks remain the main source of truth; this keeps the status
+// right when they are delayed or not running (local sandbox without stripe listen).
+func (s *PaymentService) SyncPayment(ctx context.Context, orderID string) (*models.Payment, error) {
+	payment, err := s.GetPayment(ctx, orderID)
+	if err != nil {
+		return nil, err
+	}
+	open := payment.Status == models.PaymentPending || payment.Status == models.PaymentRequiresAction || payment.Status == models.PaymentProcessing
+	if !s.cfg.StripeEnabled() || payment.StripePaymentIntentID == "" || !open {
+		return payment, nil
+	}
+	pi, err := paymentintent.Get(payment.StripePaymentIntentID, nil)
+	if err != nil {
+		slog.Warn("failed to refresh payment intent", "payment_intent", payment.StripePaymentIntentID, "error", err)
+		return payment, nil
+	}
+	var paidOrderID string
+	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var applyErr error
+		paidOrderID, applyErr = applyIntent(tx, pi)
+		return applyErr
+	}); err != nil {
+		return nil, httpx.Internal(err)
+	}
+	s.settleIfCompleted(ctx, paidOrderID)
+	return s.GetPayment(ctx, orderID)
 }
 
 func (s *PaymentService) GetPayment(ctx context.Context, orderID string) (*models.Payment, error) {
@@ -494,15 +525,22 @@ func (s *PaymentService) HandleWebhook(ctx context.Context, payload []byte, sign
 		return httpx.Internal(err)
 	}
 
-	if settledOrderID != "" {
-		var order models.Order
-		if err := s.db.WithContext(ctx).First(&order, "id = ?", settledOrderID).Error; err == nil && order.Status == models.OrderCompleted {
-			if settleErr := s.SettleOrder(ctx, &order); settleErr != nil {
-				slog.Error("failed to settle order after payment", "order_id", order.ID, "error", settleErr)
-			}
+	s.settleIfCompleted(ctx, settledOrderID)
+	return nil
+}
+
+// settleIfCompleted releases the provider share when an order is paid after it
+// was already completed.
+func (s *PaymentService) settleIfCompleted(ctx context.Context, orderID string) {
+	if orderID == "" {
+		return
+	}
+	var order models.Order
+	if err := s.db.WithContext(ctx).First(&order, "id = ?", orderID).Error; err == nil && order.Status == models.OrderCompleted {
+		if settleErr := s.SettleOrder(ctx, &order); settleErr != nil {
+			slog.Error("failed to settle order after payment", "order_id", order.ID, "error", settleErr)
 		}
 	}
-	return nil
 }
 
 func (s *PaymentService) applyPaymentIntent(tx *gorm.DB, event stripe.Event) (string, error) {
@@ -513,7 +551,12 @@ func (s *PaymentService) applyPaymentIntent(tx *gorm.DB, event stripe.Event) (st
 	if err := json.Unmarshal(event.Data.Raw, &pi); err != nil {
 		return "", err
 	}
+	return applyIntent(tx, &pi)
+}
 
+// applyIntent copies a PaymentIntent's state to its payment and order. It
+// returns the order id when the payment is now paid.
+func applyIntent(tx *gorm.DB, pi *stripe.PaymentIntent) (string, error) {
 	var payment models.Payment
 	err := tx.Where("stripe_payment_intent_id = ?", pi.ID).First(&payment).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) && pi.Metadata != nil {
