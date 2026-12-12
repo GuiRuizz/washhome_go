@@ -110,8 +110,12 @@ type Order struct {
 	CompletedAt        *time.Time    `json:"completedAt"`
 	CancelledAt        *time.Time    `json:"cancelledAt"`
 	CancellationReason string        `gorm:"size:255" json:"cancellationReason"`
-	CreatedAt          time.Time     `json:"createdAt"`
-	UpdatedAt          time.Time     `json:"updatedAt"`
+	// CompletionCode is shown only to the customer, who hands it to the Washer
+	// at the end of the service; the Washer needs it to complete the order.
+	CompletionCode     string    `gorm:"size:6" json:"-"`
+	CompletionAttempts int       `gorm:"not null;default:0" json:"-"`
+	CreatedAt          time.Time `json:"createdAt"`
+	UpdatedAt          time.Time `json:"updatedAt"`
 
 	Vehicle  *Vehicle     `gorm:"foreignKey:VehicleID" json:"vehicle,omitempty"`
 	Address  *Address     `gorm:"foreignKey:AddressID" json:"address,omitempty"`

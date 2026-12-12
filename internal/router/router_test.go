@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -37,6 +38,7 @@ func newTestServer(t *testing.T) (http.Handler, *config.Config) {
 		CORSOrigins:        []string{"*"},
 		LogLevel:           "error",
 		SeedDatabase:       true,
+		UploadDir:          t.TempDir(),
 	}
 
 	db, err := database.Open(cfg)
@@ -335,11 +337,28 @@ func TestBookingFlowEndToEnd(t *testing.T) {
 		"lng": -46.63,
 	}, http.StatusOK)
 
-	for _, want := range []string{"onTheWay", "arrived", "washing", "completed"} {
+	// The customer only sees the completion code once the wash is under way.
+	if code := dataObject(t, do(t, handler, http.MethodGet, "/api/v1/orders/"+orderID, customerToken, nil, http.StatusOK))["completionCode"]; code != nil {
+		t.Fatalf("code shown before washing: %#v", code)
+	}
+	for _, want := range []string{"onTheWay", "arrived", "washing"} {
 		advanced := dataObject(t, do(t, handler, http.MethodPost, "/api/v1/orders/"+orderID+"/advance", providerToken, nil, http.StatusOK))
 		if advanced["status"] != want {
 			t.Fatalf("expected status %q, got %#v", want, advanced["status"])
 		}
+	}
+
+	// Completing needs the customer's code: no plain advance, no wrong code.
+	do(t, handler, http.MethodPost, "/api/v1/orders/"+orderID+"/advance", providerToken, nil, http.StatusConflict)
+	do(t, handler, http.MethodPatch, "/api/v1/orders/"+orderID+"/status", providerToken, map[string]any{"status": "completed"}, http.StatusConflict)
+	washerView := dataObject(t, do(t, handler, http.MethodGet, "/api/v1/orders/"+orderID, providerToken, nil, http.StatusOK))
+	if washerView["completionCode"] != nil || washerView["completionAttemptsLeft"].(float64) != 5 {
+		t.Fatalf("unexpected washer view: code=%#v attempts=%#v", washerView["completionCode"], washerView["completionAttemptsLeft"])
+	}
+	do(t, handler, http.MethodPost, "/api/v1/orders/"+orderID+"/complete", providerToken, map[string]any{"code": "ZZZZZZ"}, http.StatusUnprocessableEntity)
+	completed := completeWithCode(t, handler, orderID, customerToken, providerToken)
+	if completed["status"] != "completed" {
+		t.Fatalf("expected completed, got %#v", completed["status"])
 	}
 
 	// Cash is settled when the order completes.
@@ -404,9 +423,10 @@ func TestAdminStats(t *testing.T) {
 	// One completed order (10845 cents), one cancelled.
 	completed := newOrder()
 	do(t, handler, http.MethodPost, "/api/v1/orders/"+completed+"/accept", providerToken, nil, http.StatusOK)
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 3; i++ {
 		do(t, handler, http.MethodPost, "/api/v1/orders/"+completed+"/advance", providerToken, nil, http.StatusOK)
 	}
+	completeWithCode(t, handler, completed, customerToken, providerToken)
 	cancelled := newOrder()
 	do(t, handler, http.MethodPost, "/api/v1/orders/"+cancelled+"/cancel", customerToken, map[string]any{}, http.StatusOK)
 
@@ -428,5 +448,103 @@ func TestAdminStats(t *testing.T) {
 	top := stats["topWashers"].([]any)
 	if len(top) != 1 || top[0].(map[string]any)["completedOrders"].(float64) != 1 {
 		t.Fatalf("unexpected top washers: %#v", top)
+	}
+}
+
+// completeWithCode reads the code the customer sees and gives it to the Washer.
+func completeWithCode(t *testing.T, h http.Handler, orderID, customerToken, providerToken string) map[string]any {
+	t.Helper()
+	code, _ := dataObject(t, do(t, h, http.MethodGet, "/api/v1/orders/"+orderID, customerToken, nil, http.StatusOK))["completionCode"].(string)
+	if len(code) != 6 {
+		t.Fatalf("expected a 6-character completion code, got %q", code)
+	}
+	return dataObject(t, do(t, h, http.MethodPost, "/api/v1/orders/"+orderID+"/complete", providerToken, map[string]any{"code": code}, http.StatusOK))
+}
+
+// A 1x1 PNG, enough for the server's content sniffing.
+var tinyPNG = []byte{
+	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+	0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+	0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+	0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+	0x42, 0x60, 0x82,
+}
+
+func postDispute(t *testing.T, h http.Handler, orderID, token, reason string, photo []byte, wantStatus int) map[string]any {
+	t.Helper()
+	var body bytes.Buffer
+	w := multipart.NewWriter(&body)
+	_ = w.WriteField("reason", reason)
+	part, _ := w.CreateFormFile("photos", "carro.png")
+	_, _ = part.Write(photo)
+	_ = w.Close()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/orders/"+orderID+"/completion-dispute", &body)
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != wantStatus {
+		t.Fatalf("dispute: status %d, want %d; body=%s", rec.Code, wantStatus, rec.Body.String())
+	}
+	var out map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	return out
+}
+
+func TestCompletionLockAndSupportDispute(t *testing.T) {
+	handler, _ := newTestServer(t)
+	customerToken := accessToken(t, login(t, handler, "demo@washhome.com", "123456"))
+	providerToken := accessToken(t, login(t, handler, "provider@washhome.com", "123456"))
+	adminToken := accessToken(t, login(t, handler, "admin@washhome.com", "123456"))
+
+	vehicleID := dataArray(t, do(t, handler, http.MethodGet, "/api/v1/vehicles", customerToken, nil, http.StatusOK))[0].(map[string]any)["id"]
+	addressID := dataArray(t, do(t, handler, http.MethodGet, "/api/v1/addresses", customerToken, nil, http.StatusOK))[0].(map[string]any)["id"]
+	orderID := dataObject(t, do(t, handler, http.MethodPost, "/api/v1/orders", customerToken, map[string]any{
+		"vehicleId": vehicleID, "addressId": addressID, "serviceId": "srv-simples",
+		"scheduledAt": nextValidSchedule(), "paymentMethod": "cash",
+	}, http.StatusCreated))["id"].(string)
+	do(t, handler, http.MethodPost, "/api/v1/orders/"+orderID+"/accept", providerToken, nil, http.StatusOK)
+
+	// No dispute before the wash starts.
+	postDispute(t, handler, orderID, providerToken, "Cliente não passou o código.", tinyPNG, http.StatusConflict)
+	for i := 0; i < 3; i++ {
+		do(t, handler, http.MethodPost, "/api/v1/orders/"+orderID+"/advance", providerToken, nil, http.StatusOK)
+	}
+
+	// Five wrong codes lock completion, even with the right code afterwards.
+	for i := 0; i < 4; i++ {
+		do(t, handler, http.MethodPost, "/api/v1/orders/"+orderID+"/complete", providerToken, map[string]any{"code": "ZZZZZZ"}, http.StatusUnprocessableEntity)
+	}
+	do(t, handler, http.MethodPost, "/api/v1/orders/"+orderID+"/complete", providerToken, map[string]any{"code": "ZZZZZZ"}, http.StatusForbidden)
+	code := dataObject(t, do(t, handler, http.MethodGet, "/api/v1/orders/"+orderID, customerToken, nil, http.StatusOK))["completionCode"].(string)
+	do(t, handler, http.MethodPost, "/api/v1/orders/"+orderID+"/complete", providerToken, map[string]any{"code": code}, http.StatusForbidden)
+
+	// Photos must be real images; then support reviews.
+	postDispute(t, handler, orderID, providerToken, "Cliente não passou o código.", []byte("not an image"), http.StatusUnprocessableEntity)
+	dispute := dataObject(t, postDispute(t, handler, orderID, providerToken, "Cliente não passou o código.", tinyPNG, http.StatusCreated))
+	postDispute(t, handler, orderID, providerToken, "Cliente não passou o código.", tinyPNG, http.StatusConflict)
+
+	photo := dispute["photos"].([]any)[0].(string)
+	for token, want := range map[string]int{customerToken: http.StatusNotFound, providerToken: http.StatusOK, adminToken: http.StatusOK} {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/"+photo, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("photo: status %d, want %d", rec.Code, want)
+		}
+	}
+
+	pending := dataArray(t, do(t, handler, http.MethodGet, "/api/v1/admin/disputes", adminToken, nil, http.StatusOK))
+	if len(pending) != 1 {
+		t.Fatalf("expected one pending dispute, got %d", len(pending))
+	}
+	do(t, handler, http.MethodPost, "/api/v1/admin/disputes/"+dispute["id"].(string)+"/reject", adminToken, map[string]any{}, http.StatusUnprocessableEntity)
+	do(t, handler, http.MethodPost, "/api/v1/admin/disputes/"+dispute["id"].(string)+"/approve", providerToken, map[string]any{}, http.StatusForbidden)
+	do(t, handler, http.MethodPost, "/api/v1/admin/disputes/"+dispute["id"].(string)+"/approve", adminToken, map[string]any{"note": "Fotos conferem."}, http.StatusOK)
+
+	order := dataObject(t, do(t, handler, http.MethodGet, "/api/v1/orders/"+orderID, providerToken, nil, http.StatusOK))
+	if order["status"] != "completed" || order["completionDispute"].(map[string]any)["status"] != "approved" {
+		t.Fatalf("expected approved completion, got status=%#v dispute=%#v", order["status"], order["completionDispute"])
 	}
 }

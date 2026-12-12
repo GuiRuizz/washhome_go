@@ -23,6 +23,8 @@ type Config struct {
 
 	GoogleClientIDs []string
 
+	// UploadDir stores files sent by users (completion dispute photos).
+	UploadDir               string
 	StripeSecretKey         string
 	StripePublishableKey    string
 	StripeWebhookSecret     string
@@ -57,6 +59,7 @@ func Load() (*Config, error) {
 		RefreshTokenTTL:         getDuration("JWT_REFRESH_TTL", 30*24*time.Hour),
 		ResetTokenTTL:           getDuration("PASSWORD_RESET_TTL", time.Hour),
 		GoogleClientIDs:         splitCSV(getenv("GOOGLE_CLIENT_IDS", getenv("GOOGLE_CLIENT_ID", ""))),
+		UploadDir:               getenv("UPLOAD_DIR", "uploads"),
 		StripeSecretKey:         getenv("STRIPE_SECRET_KEY", ""),
 		StripePublishableKey:    getenv("STRIPE_PUBLISHABLE_KEY", ""),
 		StripeWebhookSecret:     getenv("STRIPE_WEBHOOK_SECRET", ""),

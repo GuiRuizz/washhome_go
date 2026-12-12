@@ -110,20 +110,25 @@ func (s *OrderService) Create(ctx context.Context, customerID string, req dto.Cr
 		totalCents = 0
 	}
 
+	completionCode, err := newCompletionCode()
+	if err != nil {
+		return nil, httpx.Internal(err)
+	}
 	order := models.Order{
-		ID:            newOrderCode(),
-		CustomerID:    customerID,
-		VehicleID:     vehicle.ID,
-		AddressID:     address.ID,
-		ServiceID:     service.ID,
-		Status:        models.OrderRequested,
-		PaymentMethod: req.PaymentMethod,
-		PaymentStatus: models.PaymentPending,
-		ScheduledAt:   scheduledAt,
-		PriceCents:    priceCents,
-		DiscountCents: discountCents,
-		TotalCents:    totalCents,
-		Notes:         req.Notes,
+		ID:             newOrderCode(),
+		CompletionCode: completionCode,
+		CustomerID:     customerID,
+		VehicleID:      vehicle.ID,
+		AddressID:      address.ID,
+		ServiceID:      service.ID,
+		Status:         models.OrderRequested,
+		PaymentMethod:  req.PaymentMethod,
+		PaymentStatus:  models.PaymentPending,
+		ScheduledAt:    scheduledAt,
+		PriceCents:     priceCents,
+		DiscountCents:  discountCents,
+		TotalCents:     totalCents,
+		Notes:          req.Notes,
 	}
 	if coupon != nil {
 		order.CouponCode = &coupon.Code
@@ -296,6 +301,9 @@ func (s *OrderService) Advance(ctx context.Context, providerID, orderID string) 
 	if !ok {
 		return nil, httpx.Conflict("pedido já está no estado final")
 	}
+	if next == models.OrderCompleted {
+		return nil, errCompletionCodeRequired
+	}
 	return s.applyStatus(ctx, &order, next)
 }
 
@@ -318,6 +326,10 @@ func (s *OrderService) UpdateStatus(ctx context.Context, providerID, orderID str
 	}
 	if orderStatusIndex(target) <= orderStatusIndex(order.Status) {
 		return nil, httpx.Conflict("o status deve avançar na sequência do atendimento")
+	}
+	// Completing goes through CompletionService (customer code or support review).
+	if target == models.OrderCompleted {
+		return nil, errCompletionCodeRequired
 	}
 	return s.applyStatus(ctx, &order, target)
 }

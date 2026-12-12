@@ -18,7 +18,11 @@ type Handler struct {
 	payments *services.PaymentService
 	provider *services.ProviderService
 	admin    *services.AdminService
+	// completion is set with SetCompletion (kept out of New's long signature).
+	completion *services.CompletionService
 }
+
+func (h *Handler) SetCompletion(c *services.CompletionService) { h.completion = c }
 
 func New(
 	db *gorm.DB,

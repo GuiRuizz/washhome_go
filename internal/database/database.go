@@ -95,6 +95,7 @@ func migrate(db *gorm.DB) error {
 		&models.OrderAddOn{},
 		&models.Review{},
 		&models.Payment{},
+		&models.CompletionDispute{},
 		&models.StripeWebhookEvent{},
 		&models.RefreshToken{},
 		&models.PasswordResetToken{},

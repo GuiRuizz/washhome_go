@@ -39,3 +39,6 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# Uploaded files (completion dispute photos)
+uploads/

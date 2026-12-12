@@ -30,6 +30,7 @@ func New(db *gorm.DB, cfg *config.Config) *gin.Engine {
 	providers := services.NewProviderService(db)
 	admin := services.NewAdminService(db, cfg)
 	h := handlers.New(db, cfg, authService, catalog, vehicles, addresses, orders, payments, providers, admin)
+	h.SetCompletion(services.NewCompletionService(db, orders, cfg.UploadDir))
 
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery(), middleware.RequestID(), middleware.CORS(cfg.CORSOrigins))
@@ -86,6 +87,7 @@ func New(db *gorm.DB, cfg *config.Config) *gin.Engine {
 	protected.POST("/orders/:id/cancel", h.CancelOrder)
 	protected.GET("/orders/:id/review", h.GetReview)
 	protected.GET("/orders/:id/payment", h.GetOrderPayment)
+	protected.GET("/disputes/:id/photos/:index", h.DisputePhoto)
 
 	// ---- Customer-only ----
 	customer := protected.Group("")
@@ -112,11 +114,16 @@ func New(db *gorm.DB, cfg *config.Config) *gin.Engine {
 	providerOrders.POST("/:id/advance", h.AdvanceOrder)
 	providerOrders.PATCH("/:id/status", h.UpdateOrderStatus)
 	providerOrders.POST("/:id/location", h.UpdateOrderLocation)
+	providerOrders.POST("/:id/complete", h.CompleteOrder)
+	providerOrders.POST("/:id/completion-dispute", h.CreateCompletionDispute)
 
 	// ---- Admin-only ----
 	adminGroup := protected.Group("/admin")
 	adminGroup.Use(middleware.RequireRole(models.RoleAdmin))
 	adminGroup.GET("/stats", h.AdminStats)
+	adminGroup.GET("/disputes", h.AdminListDisputes)
+	adminGroup.POST("/disputes/:id/approve", h.AdminApproveDispute)
+	adminGroup.POST("/disputes/:id/reject", h.AdminRejectDispute)
 
 	r.NoRoute(func(c *gin.Context) {
 		httpx.RespondError(c, httpx.NewError(http.StatusNotFound, "route_not_found", "rota não encontrada"))

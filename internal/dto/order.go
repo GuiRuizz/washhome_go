@@ -67,6 +67,13 @@ type Order struct {
 	CancellationReason string               `json:"cancellationReason,omitempty"`
 	Review             *Review              `json:"review,omitempty"`
 	Payment            *Payment             `json:"payment,omitempty"`
+	Customer           *Customer            `json:"customer,omitempty"`
+
+	// Completion: the code goes only to the customer, once the wash is under way;
+	// attempts, lock and the latest dispute go to the Washer and admins.
+	CompletionCode         string             `json:"completionCode,omitempty"`
+	CompletionAttemptsLeft *int               `json:"completionAttemptsLeft,omitempty"`
+	CompletionDispute      *CompletionDispute `json:"completionDispute,omitempty"`
 }
 
 type UpdateOrderStatusRequest struct {
