@@ -66,7 +66,7 @@ func (s *AuthService) Register(ctx context.Context, req dto.RegisterRequest) (*A
 			return err
 		}
 		if role == models.RoleProvider {
-			profile := models.ProviderProfile{UserID: user.ID, Rating: 5, IsAvailable: true}
+			profile := models.ProviderProfile{UserID: user.ID, Rating: 5}
 			if err := tx.Create(&profile).Error; err != nil {
 				return err
 			}
@@ -165,7 +165,7 @@ func (s *AuthService) LoginWithGoogle(ctx context.Context, idToken string, reque
 				return err
 			}
 			if role == models.RoleProvider {
-				profile := models.ProviderProfile{UserID: user.ID, Rating: 5, IsAvailable: true}
+				profile := models.ProviderProfile{UserID: user.ID, Rating: 5}
 				return tx.Create(&profile).Error
 			}
 			return nil
@@ -344,13 +344,12 @@ func (s *AuthService) BecomeProvider(ctx context.Context, userID string, req dto
 		}
 		if user.Provider == nil {
 			profile := models.ProviderProfile{
-				UserID:      user.ID,
-				Bio:         req.Bio,
-				Tools:       req.Tools,
-				Lat:         req.Lat,
-				Lng:         req.Lng,
-				Rating:      5,
-				IsAvailable: true,
+				UserID: user.ID,
+				Bio:    req.Bio,
+				Tools:  req.Tools,
+				Lat:    req.Lat,
+				Lng:    req.Lng,
+				Rating: 5,
 			}
 			return tx.Create(&profile).Error
 		}

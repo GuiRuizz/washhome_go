@@ -1,17 +1,32 @@
 package dto
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/washhome/api/internal/models"
 )
 
+// OrderItemRequest is one car of a new order and the service chosen for it.
+type OrderItemRequest struct {
+	VehicleID string   `json:"vehicleId" binding:"required"`
+	ServiceID string   `json:"serviceId" binding:"required"`
+	AddOnIDs  []string `json:"addOnIds" binding:"omitempty,max=10,dive,max=60"`
+}
+
 type CreateOrderRequest struct {
-	VehicleID     string               `json:"vehicleId" binding:"required"`
-	AddressID     string               `json:"addressId" binding:"required"`
-	ServiceID     string               `json:"serviceId" binding:"required"`
-	AddOnIDs      []string             `json:"addOnIds" binding:"omitempty,dive,max=60"`
-	ScheduledAt   FlexibleTime         `json:"scheduledAt" binding:"required"`
+	// Items lists the cars (1 to 5). Without items, VehicleID/ServiceID/AddOnIDs
+	// describe a single car, as older clients send.
+	Items     []OrderItemRequest `json:"items" binding:"omitempty,max=5,dive"`
+	VehicleID string             `json:"vehicleId"`
+	AddressID string             `json:"addressId" binding:"required"`
+	ServiceID string             `json:"serviceId"`
+	AddOnIDs  []string           `json:"addOnIds" binding:"omitempty,dive,max=60"`
+	// Kind "on_demand" asks for a wash now; ScheduledAt is then ignored.
+	Kind        models.OrderKind `json:"kind" binding:"omitempty,oneof=scheduled on_demand"`
+	ScheduledAt FlexibleTime     `json:"scheduledAt"`
+	// TimeZone is the customer's IANA zone (default America/Sao_Paulo).
+	TimeZone      string               `json:"timeZone" binding:"omitempty,max=64"`
 	PaymentMethod models.PaymentMethod `json:"paymentMethod" binding:"required,oneof=pix creditCard cash"`
 	CouponCode    string               `json:"couponCode" binding:"omitempty,max=40"`
 	Notes         string               `json:"notes" binding:"omitempty,max=500"`
@@ -56,6 +71,10 @@ type Order struct {
 	PaymentMethod      models.PaymentMethod `json:"paymentMethod"`
 	PaymentStatus      models.PaymentState  `json:"paymentStatus"`
 	Status             models.OrderStatus   `json:"status"`
+	Kind               models.OrderKind     `json:"kind"`
+	RespondBy          *time.Time           `json:"respondBy,omitempty"`
+	Photos             []ServicePhoto       `json:"photos"`
+	Items              []OrderItem          `json:"items"`
 	Washer             *Provider            `json:"washer,omitempty"`
 	ProviderLat        float64              `json:"providerLat,omitempty"`
 	ProviderLng        float64              `json:"providerLng,omitempty"`
@@ -76,6 +95,27 @@ type Order struct {
 	CompletionCode         string             `json:"completionCode,omitempty"`
 	CompletionAttemptsLeft *int               `json:"completionAttemptsLeft,omitempty"`
 	CompletionDispute      *CompletionDispute `json:"completionDispute,omitempty"`
+}
+
+// OrderItem is one car of an order with its price (before the coupon).
+type OrderItem struct {
+	ID         string       `json:"id"`
+	Vehicle    *Vehicle     `json:"vehicle"`
+	Service    *Service     `json:"service"`
+	AddOns     []OrderAddOn `json:"addOns"`
+	Price      float64      `json:"price"`
+	PriceCents int64        `json:"priceCents"`
+}
+
+// ServicePhoto is a before/after photo; URL is an API path (relative to
+// /api/v1) that requires the session.
+type ServicePhoto struct {
+	ID          string            `json:"id"`
+	Stage       models.PhotoStage `json:"stage"`
+	OrderItemID *string           `json:"orderItemId,omitempty"`
+	UploaderID  string            `json:"uploaderId"`
+	URL         string            `json:"url"`
+	CreatedAt   time.Time         `json:"createdAt"`
 }
 
 type UpdateOrderStatusRequest struct {
@@ -105,6 +145,10 @@ func FromOrder(o models.Order) Order {
 		PaymentMethod:      o.PaymentMethod,
 		PaymentStatus:      o.PaymentStatus,
 		Status:             o.Status,
+		Kind:               o.Kind,
+		RespondBy:          o.RespondBy,
+		Photos:             make([]ServicePhoto, len(o.Photos)),
+		Items:              make([]OrderItem, len(o.Items)),
 		ProviderLat:        o.ProviderLat,
 		ProviderLng:        o.ProviderLng,
 		CreatedAt:          o.CreatedAt,
@@ -118,6 +162,28 @@ func FromOrder(o models.Order) Order {
 		AddOns:             []OrderAddOn{},
 	}
 
+	for i, it := range o.Items {
+		item := OrderItem{ID: it.ID, Price: CentsToReais(it.PriceCents), PriceCents: it.PriceCents, AddOns: fromOrderAddOns(it.AddOns)}
+		if it.Vehicle != nil {
+			v := FromVehicle(*it.Vehicle)
+			item.Vehicle = &v
+		}
+		if it.Service != nil {
+			sv := FromService(*it.Service)
+			item.Service = &sv
+		}
+		out.Items[i] = item
+	}
+	for i, p := range o.Photos {
+		out.Photos[i] = ServicePhoto{
+			ID:          p.ID,
+			Stage:       p.Stage,
+			OrderItemID: p.OrderItemID,
+			UploaderID:  p.UploaderID,
+			URL:         fmt.Sprintf("orders/%s/photos/%s", o.ID, p.ID),
+			CreatedAt:   p.CreatedAt,
+		}
+	}
 	if o.Vehicle != nil {
 		v := FromVehicle(*o.Vehicle)
 		out.Vehicle = &v
@@ -130,14 +196,7 @@ func FromOrder(o models.Order) Order {
 		a := FromAddress(*o.Address)
 		out.Address = &a
 	}
-	for _, addOn := range o.AddOns {
-		out.AddOns = append(out.AddOns, OrderAddOn{
-			ID:      addOn.ID,
-			AddOnID: addOn.AddOnID,
-			Name:    addOn.Name,
-			Price:   CentsToReais(addOn.PriceCents),
-		})
-	}
+	out.AddOns = fromOrderAddOns(o.AddOns)
 	if o.Provider != nil {
 		w := Provider{
 			ID:       o.Provider.ID,
@@ -161,6 +220,19 @@ func FromOrder(o models.Order) Order {
 	if o.Payment != nil {
 		p := FromPayment(*o.Payment)
 		out.Payment = &p
+	}
+	return out
+}
+
+func fromOrderAddOns(addOns []models.OrderAddOn) []OrderAddOn {
+	out := make([]OrderAddOn, 0, len(addOns))
+	for _, addOn := range addOns {
+		out = append(out, OrderAddOn{
+			ID:      addOn.ID,
+			AddOnID: addOn.AddOnID,
+			Name:    addOn.Name,
+			Price:   CentsToReais(addOn.PriceCents),
+		})
 	}
 	return out
 }

@@ -35,6 +35,7 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	h.SetCompletion(services.NewCompletionService(db, orders, store))
 	h.SetMedia(services.NewMediaService(db, store))
 	h.SetStore(services.NewStoreService(db, store, payments))
+	h.SetWallet(services.NewWalletService(db, services.ManualPix{}))
 
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery(), middleware.RequestID(), middleware.CORS(cfg.CORSOrigins))
@@ -103,6 +104,8 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	protected.GET("/orders/:id/review", h.GetReview)
 	protected.GET("/orders/:id/payment", h.GetOrderPayment)
 	protected.GET("/disputes/:id/photos/:index", h.DisputePhoto)
+	protected.POST("/orders/:id/photos", h.AddServicePhotos)
+	protected.GET("/orders/:id/photos/:photoId", h.ServicePhoto)
 
 	// ---- Customer-only ----
 	customer := protected.Group("")
@@ -119,6 +122,10 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	provider.PATCH("/me", h.UpdateProviderMe)
 	provider.POST("/me/availability", h.SetProviderAvailability)
 	provider.GET("/earnings", h.ProviderEarnings)
+	provider.PUT("/pix-key", h.SetPixKey)
+	provider.GET("/wallet", h.Wallet)
+	provider.GET("/wallet/preview", h.WalletPreview)
+	provider.POST("/wallet/payouts", h.RequestPayout)
 	provider.POST("/connect/onboarding", h.ProviderConnectOnboarding)
 	provider.GET("/orders", h.ListOrders)
 	provider.GET("/orders/available", h.AvailableOrders)
@@ -188,6 +195,8 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	sponsor.GET("/me", h.SponsorMe)
 	storePanel(sponsor)
 	adminGroup.GET("/disputes", h.AdminListDisputes)
+	adminGroup.GET("/payouts", h.AdminListPayouts)
+	adminGroup.POST("/payouts/:id/status", h.AdminSetPayoutStatus)
 	adminGroup.POST("/disputes/:id/approve", h.AdminApproveDispute)
 	adminGroup.POST("/disputes/:id/reject", h.AdminRejectDispute)
 

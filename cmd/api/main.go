@@ -13,6 +13,7 @@ import (
 	"github.com/washhome/api/internal/config"
 	"github.com/washhome/api/internal/database"
 	"github.com/washhome/api/internal/router"
+	"github.com/washhome/api/internal/services"
 	"github.com/washhome/api/internal/storage"
 )
 
@@ -46,6 +47,14 @@ func main() {
 	slog.Info("file storage ready", "backend", store.Name())
 
 	engine := router.New(db, cfg, store)
+
+	// Expire unanswered orders and retry stuck refunds (see OrderService.ExpireOverdue).
+	jobs, stopJobs := context.WithCancel(context.Background())
+	defer stopJobs()
+	catalog := services.NewCatalogService(db)
+	go services.NewOrderService(db, services.NewPaymentService(db, cfg, catalog), catalog).RunDeadlines(jobs, 30*time.Second)
+	// Wednesday Pix payouts, resends of failed ones (see WalletService.RunPayouts).
+	go services.NewWalletService(db, services.ManualPix{}).RunPayoutsEvery(jobs, 5*time.Minute)
 	server := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           engine,

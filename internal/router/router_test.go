@@ -331,7 +331,7 @@ func TestBookingFlowEndToEnd(t *testing.T) {
 		"serviceId":     "srv-completa",
 		"addOnIds":      []string{"add-motor"},
 		"scheduledAt":   nextValidSchedule(),
-		"paymentMethod": "cash",
+		"paymentMethod": "pix",
 		"couponCode":    "BEMVINDO10",
 	}, http.StatusCreated))
 	orderID := createdOrder["id"].(string)
@@ -389,11 +389,11 @@ func TestBookingFlowEndToEnd(t *testing.T) {
 		t.Fatalf("expected completed, got %#v", completed["status"])
 	}
 
-	// Cash is settled when the order completes.
-	order := dataObject(t, do(t, handler, http.MethodGet, "/api/v1/orders/"+orderID, customerToken, nil, http.StatusOK))
-	if order["paymentStatus"] != "paid" {
-		t.Fatalf("expected cash payment to be paid on completion: %#v", order["paymentStatus"])
-	}
+	// New orders can't be paid in cash any more.
+	do(t, handler, http.MethodPost, "/api/v1/orders", customerToken, map[string]any{
+		"vehicleId": vehicleID, "addressId": addressID, "serviceId": "srv-simples",
+		"scheduledAt": nextValidSchedule(), "paymentMethod": "cash",
+	}, http.StatusUnprocessableEntity)
 
 	// Review the completed order.
 	do(t, handler, http.MethodPost, "/api/v1/orders/"+orderID+"/review", customerToken, map[string]any{
@@ -406,14 +406,8 @@ func TestBookingFlowEndToEnd(t *testing.T) {
 		t.Fatalf("unexpected review: %#v", review)
 	}
 
-	// Provider earnings include the completed order.
-	earnings := dataObject(t, do(t, handler, http.MethodGet, "/api/v1/provider/earnings", providerToken, nil, http.StatusOK))
-	if earnings["completedOrders"].(float64) < 1 {
-		t.Fatalf("expected at least one completed order: %#v", earnings)
-	}
-	if earnings["totalEarned"].(float64) <= 0 {
-		t.Fatalf("expected positive cash earnings: %#v", earnings)
-	}
+	// Earnings only count paid orders (this one was never paid, there is no Stripe here).
+	do(t, handler, http.MethodGet, "/api/v1/provider/earnings", providerToken, nil, http.StatusOK)
 
 	// Provider profile and public listing.
 	profile := dataObject(t, do(t, handler, http.MethodGet, "/api/v1/provider/me", providerToken, nil, http.StatusOK))
@@ -444,7 +438,7 @@ func TestAdminStats(t *testing.T) {
 		return dataObject(t, do(t, handler, http.MethodPost, "/api/v1/orders", customerToken, map[string]any{
 			"vehicleId": vehicleID, "addressId": addressID, "serviceId": "srv-completa",
 			"addOnIds": []string{"add-motor"}, "scheduledAt": nextValidSchedule(),
-			"paymentMethod": "cash", "couponCode": "BEMVINDO10",
+			"paymentMethod": "pix", "couponCode": "BEMVINDO10",
 		}, http.StatusCreated))["id"].(string)
 	}
 
@@ -529,7 +523,7 @@ func TestCompletionLockAndSupportDispute(t *testing.T) {
 	addressID := dataArray(t, do(t, handler, http.MethodGet, "/api/v1/addresses", customerToken, nil, http.StatusOK))[0].(map[string]any)["id"]
 	orderID := dataObject(t, do(t, handler, http.MethodPost, "/api/v1/orders", customerToken, map[string]any{
 		"vehicleId": vehicleID, "addressId": addressID, "serviceId": "srv-simples",
-		"scheduledAt": nextValidSchedule(), "paymentMethod": "cash",
+		"scheduledAt": nextValidSchedule(), "paymentMethod": "pix",
 	}, http.StatusCreated))["id"].(string)
 	do(t, handler, http.MethodPost, "/api/v1/orders/"+orderID+"/accept", providerToken, nil, http.StatusOK)
 

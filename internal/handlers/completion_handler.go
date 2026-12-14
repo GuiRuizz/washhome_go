@@ -133,3 +133,39 @@ func (h *Handler) reviewDispute(c *gin.Context, approve bool) {
 	}
 	httpx.OK(c, dto.FromCompletionDispute(*dispute))
 }
+
+// AddServicePhotos takes "before" photos from the customer or "after" photos
+// from the Washer (multipart fields "photos" and "itemId", the car) and returns
+// the updated order.
+func (h *Handler) AddServicePhotos(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxDisputeUploadBytes)
+	form, err := c.MultipartForm()
+	if err != nil {
+		httpx.RespondError(c, httpx.BadRequest("envie as fotos como multipart/form-data (até 40 MB no total)"))
+		return
+	}
+	ctx, userID, role := c.Request.Context(), middleware.CurrentUserID(c), middleware.CurrentRole(c)
+	itemID := ""
+	if v := form.Value["itemId"]; len(v) > 0 {
+		itemID = v[0]
+	}
+	if _, err := h.completion.AddPhotos(ctx, userID, role, c.Param("id"), itemID, form.File["photos"]); err != nil {
+		httpx.RespondError(c, err)
+		return
+	}
+	order, err := h.orders.Get(ctx, userID, role, c.Param("id"))
+	if err != nil {
+		httpx.RespondError(c, err)
+		return
+	}
+	h.respondOrder(c, http.StatusCreated, order)
+}
+
+func (h *Handler) ServicePhoto(c *gin.Context) {
+	obj, err := h.completion.ServicePhoto(c.Request.Context(), middleware.CurrentUserID(c), middleware.CurrentRole(c), c.Param("id"), c.Param("photoId"))
+	if err != nil {
+		httpx.RespondError(c, err)
+		return
+	}
+	serveObject(c, obj, "private, max-age=86400, immutable")
+}

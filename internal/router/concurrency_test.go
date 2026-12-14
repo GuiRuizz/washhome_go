@@ -59,7 +59,7 @@ func newWashOrder(t *testing.T, h http.Handler, token string, header map[string]
 		"addressId":     addresses[0].(map[string]any)["id"],
 		"serviceId":     "srv-completa",
 		"scheduledAt":   nextValidSchedule(),
-		"paymentMethod": "cash",
+		"paymentMethod": "pix",
 	}, header)
 	return result{code, data}
 }
@@ -68,9 +68,7 @@ func TestConcurrentAcceptOnlyOneWasherWins(t *testing.T) {
 	h, _ := newTestServer(t)
 	customer := accessToken(t, login(t, h, "demo@washhome.com", "123456"))
 	washerA := accessToken(t, login(t, h, "provider@washhome.com", "123456"))
-	washerB := accessToken(t, dataObject(t, do(t, h, http.MethodPost, "/api/v1/auth/register", "", map[string]any{
-		"name": "Outro Washer", "email": "washer2@example.com", "phone": "11988887777", "password": "secret123", "role": "provider",
-	}, http.StatusCreated)))
+	washerB := newWasher(t, h, "washer2@example.com", "11988887777")
 
 	order := newWashOrder(t, h, customer, nil)
 	if order.code != http.StatusCreated {

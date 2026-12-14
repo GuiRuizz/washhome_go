@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"strings"
@@ -25,18 +26,20 @@ func NewOrderService(db *gorm.DB, payment *PaymentService, catalog *CatalogServi
 	return &OrderService{db: db, payment: payment, catalog: catalog}
 }
 
-// Create calculates prices on the server and persists the order with its
-// add-ons. Prices are converted to cents to avoid floating point errors.
+// Create calculates prices on the server and persists the order with its cars
+// (items) and their add-ons. Prices are in cents to avoid floating point
+// errors; the total is the sum of the items, minus the coupon.
 func (s *OrderService) Create(ctx context.Context, customerID string, req dto.CreateOrderRequest) (*models.Order, error) {
 	if order := s.byIdempotencyKey(ctx, customerID, req.IdempotencyKey); order != nil {
 		return order, nil
 	}
-	var vehicle models.Vehicle
-	if err := s.db.WithContext(ctx).First(&vehicle, "id = ? AND user_id = ?", req.VehicleID, customerID).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, httpx.NotFound("veículo não encontrado")
-		}
-		return nil, httpx.Internal(err)
+	if req.PaymentMethod == models.PaymentMethodCash {
+		return nil, httpx.ValidationError("pagamento em dinheiro não é mais aceito; pague com cartão ou Pix")
+	}
+	lines := req.Items
+	if len(lines) == 0 && req.VehicleID != "" {
+		// Single-car request from clients that don't send items.
+		lines = []dto.OrderItemRequest{{VehicleID: req.VehicleID, ServiceID: req.ServiceID, AddOnIDs: req.AddOnIDs}}
 	}
 	var address models.Address
 	if err := s.db.WithContext(ctx).First(&address, "id = ? AND user_id = ?", req.AddressID, customerID).Error; err != nil {
@@ -45,56 +48,37 @@ func (s *OrderService) Create(ctx context.Context, customerID string, req dto.Cr
 		}
 		return nil, httpx.Internal(err)
 	}
-	var service models.Service
-	if err := s.db.WithContext(ctx).First(&service, "id = ? AND active = ?", req.ServiceID, true).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, httpx.NotFound("serviço não encontrado")
-		}
-		return nil, httpx.Internal(err)
-	}
-
-	scheduledAt := req.ScheduledAt.Time
-	if scheduledAt.IsZero() {
-		return nil, httpx.ValidationError("informe o horário do agendamento")
-	}
-	if !scheduledAt.After(time.Now()) {
-		return nil, httpx.ValidationError("o agendamento deve ser para o futuro")
-	}
-	if scheduledAt.Weekday() == time.Sunday {
-		return nil, httpx.ValidationError("não atendemos aos domingos")
-	}
-
-	multipliers, err := s.catalog.Multipliers(ctx)
+	items, err := s.priceItems(ctx, customerID, lines)
 	if err != nil {
 		return nil, err
 	}
-	multiplier, ok := multipliers[vehicle.Type]
-	if !ok {
-		return nil, httpx.ValidationError("tipo de veículo inválido")
+
+	kind := req.Kind
+	if kind == "" {
+		kind = models.OrderScheduled
+	}
+	loc, err := customerLocation(req.TimeZone)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	scheduledAt := req.ScheduledAt.Time
+	if kind == models.OrderOnDemand {
+		scheduledAt = now
+	} else if scheduledAt.IsZero() {
+		return nil, httpx.ValidationError("informe o horário do agendamento")
+	}
+	if kind == models.OrderScheduled && !scheduledAt.After(now) {
+		return nil, httpx.ValidationError("o agendamento deve ser para o futuro")
+	}
+	if scheduledAt.In(loc).Weekday() == time.Sunday {
+		return nil, httpx.ValidationError("não atendemos aos domingos")
 	}
 
-	var addOns []models.AddOn
-	if len(req.AddOnIDs) > 0 {
-		if err := s.db.WithContext(ctx).Where("id IN ? AND active = ?", req.AddOnIDs, true).Find(&addOns).Error; err != nil {
-			return nil, httpx.Internal(err)
-		}
-		if len(addOns) != len(uniqueStrings(req.AddOnIDs)) {
-			return nil, httpx.ValidationError("um ou mais adicionais são inválidos")
-		}
+	var priceCents int64
+	for _, item := range items {
+		priceCents += item.PriceCents
 	}
-
-	priceCents := int64(math.Round(float64(service.BasePriceCents) * multiplier))
-	addOnCents := int64(0)
-	orderAddOns := make([]models.OrderAddOn, 0, len(addOns))
-	for _, addOn := range addOns {
-		addOnCents += addOn.PriceCents
-		orderAddOns = append(orderAddOns, models.OrderAddOn{
-			AddOnID:    addOn.ID,
-			Name:       addOn.Name,
-			PriceCents: addOn.PriceCents,
-		})
-	}
-	priceCents += addOnCents
 
 	var coupon *models.Coupon
 	var discountCents int64
@@ -113,6 +97,13 @@ func (s *OrderService) Create(ctx context.Context, customerID string, req dto.Cr
 		totalCents = 0
 	}
 
+	// An on-demand order gets its real 5 minutes once paid (startOnDemandClock);
+	// until then this is how long the customer has to pay.
+	respondBy := now.Add(OnDemandWindow).UTC()
+	if kind == models.OrderScheduled {
+		respondBy = ScheduledRespondBy(now, scheduledAt, loc)
+	}
+
 	completionCode, err := newCompletionCode()
 	if err != nil {
 		return nil, httpx.Internal(err)
@@ -121,13 +112,15 @@ func (s *OrderService) Create(ctx context.Context, customerID string, req dto.Cr
 		ID:             newOrderCode(),
 		CompletionCode: completionCode,
 		CustomerID:     customerID,
-		VehicleID:      vehicle.ID,
+		VehicleID:      items[0].VehicleID,
 		AddressID:      address.ID,
-		ServiceID:      service.ID,
+		ServiceID:      items[0].ServiceID,
 		Status:         models.OrderRequested,
 		PaymentMethod:  req.PaymentMethod,
 		PaymentStatus:  models.PaymentPending,
 		ScheduledAt:    scheduledAt,
+		Kind:           kind,
+		RespondBy:      &respondBy,
 		PriceCents:     priceCents,
 		DiscountCents:  discountCents,
 		TotalCents:     totalCents,
@@ -142,12 +135,20 @@ func (s *OrderService) Create(ctx context.Context, customerID string, req dto.Cr
 		if err := tx.Create(&order).Error; err != nil {
 			return err
 		}
-		for i := range orderAddOns {
-			orderAddOns[i].OrderID = order.ID
-		}
-		if len(orderAddOns) > 0 {
-			if err := tx.Create(&orderAddOns).Error; err != nil {
+		for i := range items {
+			items[i].OrderID = order.ID
+			addOns := items[i].AddOns
+			items[i].AddOns = nil
+			if err := tx.Create(&items[i]).Error; err != nil {
 				return err
+			}
+			for j := range addOns {
+				addOns[j].OrderID, addOns[j].OrderItemID = order.ID, &items[i].ID
+			}
+			if len(addOns) > 0 {
+				if err := tx.Create(&addOns).Error; err != nil {
+					return err
+				}
 			}
 		}
 		if coupon != nil {
@@ -168,14 +169,70 @@ func (s *OrderService) Create(ctx context.Context, customerID string, req dto.Cr
 		}
 		return nil, httpx.Internal(err)
 	}
-
-	if order.PaymentMethod == models.PaymentMethodCash {
-		if _, err := s.payment.CreateIntent(ctx, &order, models.PaymentMethodCash); err != nil {
-			slog.Warn("failed to create cash payment record", "order_id", order.ID, "error", err)
-		}
-	}
-
 	return s.Get(ctx, customerID, models.RoleCustomer, order.ID)
+}
+
+// priceItems checks the customer's cars and prices each one by its own rule:
+// round(service base x vehicle-type multiplier) + its add-ons.
+func (s *OrderService) priceItems(ctx context.Context, customerID string, lines []dto.OrderItemRequest) ([]models.OrderItem, error) {
+	if len(lines) == 0 {
+		return nil, httpx.ValidationError("adicione pelo menos um carro")
+	}
+	if len(lines) > models.MaxOrderItems {
+		return nil, httpx.ValidationError(fmt.Sprintf("no máximo %d carros por pedido", models.MaxOrderItems))
+	}
+	multipliers, err := s.catalog.Multipliers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	items := make([]models.OrderItem, 0, len(lines))
+	for i, line := range lines {
+		if seen[line.VehicleID] {
+			return nil, httpx.ValidationError("o mesmo carro foi adicionado duas vezes")
+		}
+		seen[line.VehicleID] = true
+		var vehicle models.Vehicle
+		if err := s.db.WithContext(ctx).First(&vehicle, "id = ? AND user_id = ?", line.VehicleID, customerID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil, httpx.NotFound("veículo não encontrado")
+			}
+			return nil, httpx.Internal(err)
+		}
+		var service models.Service
+		if err := s.db.WithContext(ctx).First(&service, "id = ? AND active = ?", line.ServiceID, true).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil, httpx.NotFound("serviço não encontrado")
+			}
+			return nil, httpx.Internal(err)
+		}
+		multiplier, ok := multipliers[vehicle.Type]
+		if !ok {
+			return nil, httpx.ValidationError("tipo de veículo inválido")
+		}
+		var addOns []models.AddOn
+		if len(line.AddOnIDs) > 0 {
+			if err := s.db.WithContext(ctx).Where("id IN ? AND active = ?", line.AddOnIDs, true).Find(&addOns).Error; err != nil {
+				return nil, httpx.Internal(err)
+			}
+			if len(addOns) != len(uniqueStrings(line.AddOnIDs)) {
+				return nil, httpx.ValidationError("um ou mais adicionais são inválidos")
+			}
+		}
+		item := models.OrderItem{
+			Position:    i,
+			VehicleID:   vehicle.ID,
+			ServiceID:   service.ID,
+			VehicleType: vehicle.Type,
+			PriceCents:  int64(math.Round(float64(service.BasePriceCents) * multiplier)),
+		}
+		for _, addOn := range addOns {
+			item.PriceCents += addOn.PriceCents
+			item.AddOns = append(item.AddOns, models.OrderAddOn{AddOnID: addOn.ID, Name: addOn.Name, PriceCents: addOn.PriceCents})
+		}
+		items = append(items, item)
+	}
+	return items, nil
 }
 
 // byIdempotencyKey finds the customer's order created with this key, if any.
@@ -229,9 +286,11 @@ func (s *OrderService) ListForProvider(ctx context.Context, providerID string, p
 }
 
 // ListAvailable returns unassigned requests for providers.
-func (s *OrderService) ListAvailable(ctx context.Context, page, pageSize int) ([]models.Order, int64, error) {
-	query := s.db.WithContext(ctx).Model(&models.Order{}).
-		Where("status = ? AND provider_id IS NULL", models.OrderRequested)
+func (s *OrderService) ListAvailable(ctx context.Context, providerID string, page, pageSize int) ([]models.Order, int64, error) {
+	if err := RequirePixKey(ctx, s.db, providerID); err != nil {
+		return nil, 0, err
+	}
+	query := acceptable(s.db.WithContext(ctx).Model(&models.Order{}), time.Now())
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, httpx.Internal(err)
@@ -259,6 +318,9 @@ func (s *OrderService) Get(ctx context.Context, userID string, role models.Role,
 }
 
 func (s *OrderService) Accept(ctx context.Context, providerID, orderID string) (*models.Order, error) {
+	if err := RequirePixKey(ctx, s.db, providerID); err != nil {
+		return nil, err
+	}
 	var order models.Order
 	if err := s.db.WithContext(ctx).First(&order, "id = ?", orderID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -275,6 +337,12 @@ func (s *OrderService) Accept(ctx context.Context, providerID, orderID string) (
 	if order.Status != models.OrderRequested {
 		return nil, httpx.Conflict("pedido não está disponível para aceite")
 	}
+	if order.RespondBy != nil && !order.RespondBy.After(time.Now()) {
+		return nil, httpx.Conflict("o prazo para aceitar este pedido terminou")
+	}
+	if order.Kind == models.OrderOnDemand && order.PaymentStatus != models.PaymentPaid {
+		return nil, httpx.Conflict("pedido aguardando pagamento do cliente")
+	}
 	var profile models.ProviderProfile
 	if err := s.db.WithContext(ctx).Where("user_id = ?", providerID).First(&profile).Error; err != nil {
 		return nil, httpx.Forbidden("conclua seu cadastro de prestador primeiro")
@@ -285,8 +353,8 @@ func (s *OrderService) Accept(ctx context.Context, providerID, orderID string) (
 
 	now := time.Now()
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		result := tx.Model(&models.Order{}).
-			Where("id = ? AND provider_id IS NULL AND status = ?", orderID, models.OrderRequested).
+		// Compare-and-set: the first Washer wins; a late accept loses to the deadline job.
+		result := acceptable(tx.Model(&models.Order{}), now).Where("id = ?", orderID).
 			Updates(map[string]interface{}{
 				"provider_id": providerID,
 				"status":      models.OrderAccepted,
@@ -524,9 +592,22 @@ func (s *OrderService) withDetails(db *gorm.DB) *gorm.DB {
 		Preload("Address", func(d *gorm.DB) *gorm.DB { return d.Unscoped() }).
 		Preload("Service").
 		Preload("AddOns").
+		Preload("Items", func(d *gorm.DB) *gorm.DB { return d.Order("position") }).
+		Preload("Items.Vehicle", func(d *gorm.DB) *gorm.DB { return d.Unscoped() }).
+		Preload("Items.Service").
+		Preload("Items.AddOns").
 		Preload("Provider.Provider").
 		Preload("Review").
-		Preload("Payment")
+		Preload("Payment").
+		Preload("Photos", func(d *gorm.DB) *gorm.DB { return d.Order("created_at") })
+}
+
+// acceptable narrows a query to orders a Washer may still accept at now:
+// unassigned, inside the reply deadline and, if on demand, already paid.
+func acceptable(db *gorm.DB, now time.Time) *gorm.DB {
+	return db.Where("status = ? AND provider_id IS NULL", models.OrderRequested).
+		Where("respond_by IS NULL OR respond_by > ?", now.UTC()).
+		Where("kind = ? OR payment_status = ?", models.OrderScheduled, models.PaymentPaid)
 }
 
 func canAccessOrder(order models.Order, userID string, role models.Role) bool {

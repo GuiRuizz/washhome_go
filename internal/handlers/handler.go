@@ -22,7 +22,10 @@ type Handler struct {
 	completion *services.CompletionService
 	media      *services.MediaService
 	store      *services.StoreService
+	wallet     *services.WalletService
 }
+
+func (h *Handler) SetWallet(w *services.WalletService) { h.wallet = w }
 
 func (h *Handler) SetCompletion(c *services.CompletionService) { h.completion = c }
 

@@ -94,6 +94,12 @@ func seedDemoAccounts(db *gorm.DB) error {
 	if err := db.FirstOrCreate(&profile, "user_id = ?", providerUser.ID).Error; err != nil {
 		return err
 	}
+	// The demo Washer needs a Pix key to work (fill it once, keep later changes).
+	if err := db.Model(&models.ProviderProfile{}).
+		Where("user_id = ? AND (pix_key IS NULL OR pix_key = '')", providerUser.ID).
+		Updates(map[string]interface{}{"pix_key_type": models.PixKeyEmail, "pix_key": "provider@washhome.com", "is_available": true}).Error; err != nil {
+		return err
+	}
 
 	vehicle := models.Vehicle{
 		UserID: customer.ID, Brand: "Honda", Model: "Civic", Color: "Prata",
