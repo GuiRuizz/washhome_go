@@ -108,6 +108,7 @@ automatically without overriding variables already present in the process.
 | `STRIPE_PUBLISHABLE_KEY`    | _(empty)_                                 | Returned by `GET /api/v1/config`. |
 | `STRIPE_WEBHOOK_SECRET`     | _(empty)_                                 | Required to validate webhooks. |
 | `STRIPE_CURRENCY`           | `brl`                                     | Stripe currency code. |
+| `UPLOAD_DIR`                | `uploads`                                 | Where completion dispute photos are stored. |
 | `PLATFORM_FEE_PERCENT`      | `15`                                      | Percentage kept by Wash Home per settled order. |
 | `STRIPE_CONNECT_REFRESH_URL`| `FRONTEND_URL/provider/stripe/refresh`    | Stripe Connect onboarding refresh URL. |
 | `STRIPE_CONNECT_RETURN_URL` | `FRONTEND_URL/provider/stripe/return`     | Stripe Connect onboarding return URL. |
@@ -326,7 +327,10 @@ Auth routes are rate limited per IP (60 requests/minute).
 | GET    | `/api/v1/provider/orders`             | provider | Assigned orders. |
 | GET    | `/api/v1/provider/orders/available`   | provider | Unassigned `requested` orders. |
 | POST   | `/api/v1/orders/:id/accept`           | provider | Accept a requested order. |
-| POST   | `/api/v1/orders/:id/advance`          | provider | Advance to the next status. |
+| POST   | `/api/v1/orders/:id/advance`          | provider | Advance to the next status, up to `washing`. Completing needs the customer's code. |
+| POST   | `/api/v1/orders/:id/complete`         | provider | `{ "code": "AB3K9Z" }`: completes the order with the customer's 6-character code and settles the payment. 5 wrong codes lock it. |
+| POST   | `/api/v1/orders/:id/completion-dispute` | provider | Multipart `reason` + 1–6 `photos` (JPG/PNG/WebP, 5 MB each) when the customer won't share the code. Support reviews it. |
+| GET    | `/api/v1/disputes/:id/photos/:n`      | provider (owner), admin | A dispute photo. |
 | PATCH  | `/api/v1/orders/:id/status`           | provider | Set a later status explicitly. |
 | POST   | `/api/v1/orders/:id/location`         | provider | Update live provider coordinates. |
 
@@ -335,6 +339,9 @@ Auth routes are rate limited per IP (60 requests/minute).
 | Method | Path                  | Auth  | Description |
 | ------ | --------------------- | ----- | ----------- |
 | GET    | `/api/v1/admin/stats` | admin | Orders, revenue (completed orders) and top washers. Query: `from`, `to` (`YYYY-MM-DD`, default last 30 days, max 2 years) and `groupBy` (`day` \| `week` \| `month`, weeks start on Monday). |
+| GET    | `/api/v1/admin/disputes` | admin | Completion disputes. Query: `status` (`pending` default, or `all`). |
+| POST   | `/api/v1/admin/disputes/:id/approve` | admin | `{ "note"? }`: completes the order and releases the Washer's payment. |
+| POST   | `/api/v1/admin/disputes/:id/reject` | admin | `{ "note" }` (required): the order stays in `washing`. |
 
 ---
 
@@ -552,5 +559,5 @@ Events are idempotent: each Stripe event ID is persisted in
   for multi-instance deployments.
 - There is no e-mail provider wired in; password reset tokens are logged and
   returned in non-production responses only.
-- The only admin route is `/admin/stats`; there is no user management yet.
+- Admin routes cover stats and completion disputes; there is no user management yet.
 - MySQL is intentionally unsupported.

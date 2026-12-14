@@ -49,7 +49,7 @@ func (h *Handler) GetOrderPayment(c *gin.Context) {
 		httpx.RespondError(c, err)
 		return
 	}
-	payment, err := h.payments.GetPayment(c.Request.Context(), c.Param("id"))
+	payment, err := h.payments.SyncPayment(c.Request.Context(), c.Param("id"))
 	if err != nil {
 		httpx.RespondError(c, err)
 		return

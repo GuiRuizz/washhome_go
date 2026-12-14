@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"net/http"
+
 	"github.com/gin-gonic/gin"
 	"github.com/washhome/api/internal/dto"
 	"github.com/washhome/api/internal/httpx"
@@ -54,7 +56,7 @@ func (h *Handler) GetOrder(c *gin.Context) {
 		httpx.RespondError(c, err)
 		return
 	}
-	httpx.OK(c, dto.FromOrder(*order))
+	h.respondOrder(c, http.StatusOK, order)
 }
 
 func (h *Handler) CreateOrder(c *gin.Context) {
