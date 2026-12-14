@@ -103,6 +103,8 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	protected.GET("/orders/:id/review", h.GetReview)
 	protected.GET("/orders/:id/payment", h.GetOrderPayment)
 	protected.GET("/disputes/:id/photos/:index", h.DisputePhoto)
+	protected.POST("/orders/:id/photos", h.AddServicePhotos)
+	protected.GET("/orders/:id/photos/:photoId", h.ServicePhoto)
 
 	// ---- Customer-only ----
 	customer := protected.Group("")

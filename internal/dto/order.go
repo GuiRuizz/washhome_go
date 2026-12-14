@@ -1,17 +1,22 @@
 package dto
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/washhome/api/internal/models"
 )
 
 type CreateOrderRequest struct {
-	VehicleID     string               `json:"vehicleId" binding:"required"`
-	AddressID     string               `json:"addressId" binding:"required"`
-	ServiceID     string               `json:"serviceId" binding:"required"`
-	AddOnIDs      []string             `json:"addOnIds" binding:"omitempty,dive,max=60"`
-	ScheduledAt   FlexibleTime         `json:"scheduledAt" binding:"required"`
+	VehicleID string   `json:"vehicleId" binding:"required"`
+	AddressID string   `json:"addressId" binding:"required"`
+	ServiceID string   `json:"serviceId" binding:"required"`
+	AddOnIDs  []string `json:"addOnIds" binding:"omitempty,dive,max=60"`
+	// Kind "on_demand" asks for a wash now; ScheduledAt is then ignored.
+	Kind        models.OrderKind `json:"kind" binding:"omitempty,oneof=scheduled on_demand"`
+	ScheduledAt FlexibleTime     `json:"scheduledAt"`
+	// TimeZone is the customer's IANA zone (default America/Sao_Paulo).
+	TimeZone      string               `json:"timeZone" binding:"omitempty,max=64"`
 	PaymentMethod models.PaymentMethod `json:"paymentMethod" binding:"required,oneof=pix creditCard cash"`
 	CouponCode    string               `json:"couponCode" binding:"omitempty,max=40"`
 	Notes         string               `json:"notes" binding:"omitempty,max=500"`
@@ -56,6 +61,9 @@ type Order struct {
 	PaymentMethod      models.PaymentMethod `json:"paymentMethod"`
 	PaymentStatus      models.PaymentState  `json:"paymentStatus"`
 	Status             models.OrderStatus   `json:"status"`
+	Kind               models.OrderKind     `json:"kind"`
+	RespondBy          *time.Time           `json:"respondBy,omitempty"`
+	Photos             []ServicePhoto       `json:"photos"`
 	Washer             *Provider            `json:"washer,omitempty"`
 	ProviderLat        float64              `json:"providerLat,omitempty"`
 	ProviderLng        float64              `json:"providerLng,omitempty"`
@@ -76,6 +84,16 @@ type Order struct {
 	CompletionCode         string             `json:"completionCode,omitempty"`
 	CompletionAttemptsLeft *int               `json:"completionAttemptsLeft,omitempty"`
 	CompletionDispute      *CompletionDispute `json:"completionDispute,omitempty"`
+}
+
+// ServicePhoto is a before/after photo; URL is an API path (relative to
+// /api/v1) that requires the session.
+type ServicePhoto struct {
+	ID         string            `json:"id"`
+	Stage      models.PhotoStage `json:"stage"`
+	UploaderID string            `json:"uploaderId"`
+	URL        string            `json:"url"`
+	CreatedAt  time.Time         `json:"createdAt"`
 }
 
 type UpdateOrderStatusRequest struct {
@@ -105,6 +123,9 @@ func FromOrder(o models.Order) Order {
 		PaymentMethod:      o.PaymentMethod,
 		PaymentStatus:      o.PaymentStatus,
 		Status:             o.Status,
+		Kind:               o.Kind,
+		RespondBy:          o.RespondBy,
+		Photos:             make([]ServicePhoto, len(o.Photos)),
 		ProviderLat:        o.ProviderLat,
 		ProviderLng:        o.ProviderLng,
 		CreatedAt:          o.CreatedAt,
@@ -118,6 +139,15 @@ func FromOrder(o models.Order) Order {
 		AddOns:             []OrderAddOn{},
 	}
 
+	for i, p := range o.Photos {
+		out.Photos[i] = ServicePhoto{
+			ID:         p.ID,
+			Stage:      p.Stage,
+			UploaderID: p.UploaderID,
+			URL:        fmt.Sprintf("orders/%s/photos/%s", o.ID, p.ID),
+			CreatedAt:  p.CreatedAt,
+		}
+	}
 	if o.Vehicle != nil {
 		v := FromVehicle(*o.Vehicle)
 		out.Vehicle = &v

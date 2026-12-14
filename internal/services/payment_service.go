@@ -210,6 +210,11 @@ func (s *PaymentService) ConfirmIntent(ctx context.Context, orderID string) (*In
 		Update("payment_status", status).Error; err != nil {
 		return nil, httpx.Internal(err)
 	}
+	if status == models.PaymentPaid {
+		if err := startOnDemandClock(s.db.WithContext(ctx), orderID, time.Now()); err != nil {
+			return nil, httpx.Internal(err)
+		}
+	}
 	var updated models.Payment
 	if err := s.db.WithContext(ctx).First(&updated, "id = ?", payment.ID).Error; err != nil {
 		return nil, httpx.Internal(err)
@@ -308,8 +313,11 @@ func (s *PaymentService) upsertPayment(ctx context.Context, order *models.Order,
 	return &payment, nil
 }
 
-// RefundOrder refunds a paid order. Cash payments are marked as refunded for
-// manual reconciliation.
+// RefundOrder refunds a paid order, or cancels the PaymentIntent of one not
+// paid yet. Cash payments are marked as refunded for manual reconciliation.
+// Safe to call again or concurrently: a paid payment is claimed in the database
+// first, so only one caller asks Stripe for the refund (and that request also
+// carries an idempotency key).
 func (s *PaymentService) RefundOrder(ctx context.Context, orderID string) error {
 	var payment models.Payment
 	err := s.db.WithContext(ctx).Where("order_id = ?", orderID).First(&payment).Error
@@ -319,12 +327,30 @@ func (s *PaymentService) RefundOrder(ctx context.Context, orderID string) error 
 	if err != nil {
 		return httpx.Internal(err)
 	}
-	if payment.Status == models.PaymentRefunded {
+	if payment.Status == models.PaymentRefunded || payment.Status == models.PaymentCancelled {
 		return nil
 	}
 	if payment.Method != models.PaymentMethodCash && payment.StripePaymentIntentID != "" {
 		if !s.cfg.StripeEnabled() {
 			return httpx.ServiceUnavailable("Stripe não configurado")
+		}
+		if payment.Status != models.PaymentPaid {
+			// Nothing was charged: cancel the intent so it can't be paid later.
+			if _, err := paymentintent.Cancel(payment.StripePaymentIntentID, &stripe.PaymentIntentCancelParams{}); err != nil {
+				return stripeError(err, "não foi possível cancelar o pagamento")
+			}
+			return s.setPaymentStatus(ctx, payment.ID, orderID, models.PaymentCancelled, nil)
+		}
+		now := time.Now().UTC()
+		claim := s.db.WithContext(ctx).Model(&models.Payment{}).
+			Where("id = ? AND status = ? AND (refund_claimed_at IS NULL OR refund_claimed_at < ?)",
+				payment.ID, models.PaymentPaid, now.Add(-refundClaimTTL)).
+			Update("refund_claimed_at", now)
+		if claim.Error != nil {
+			return httpx.Internal(claim.Error)
+		}
+		if claim.RowsAffected == 0 {
+			return nil // another caller is refunding it, or already did
 		}
 		params := &stripe.RefundParams{
 			PaymentIntent:   stripe.String(payment.StripePaymentIntentID),
@@ -333,20 +359,29 @@ func (s *PaymentService) RefundOrder(ctx context.Context, orderID string) error 
 		}
 		params.SetIdempotencyKey("order-refund-" + payment.StripePaymentIntentID)
 		if _, err := refund.New(params); err != nil {
-			return stripeError(err, "não foi possível reembolsar o pagamento")
+			var stripeErr *stripe.Error
+			if !errors.As(err, &stripeErr) || stripeErr.Code != stripe.ErrorCodeChargeAlreadyRefunded {
+				// Release the claim so a later run retries.
+				s.db.WithContext(ctx).Model(&models.Payment{}).Where("id = ?", payment.ID).Update("refund_claimed_at", nil)
+				return stripeError(err, "não foi possível reembolsar o pagamento")
+			}
 		}
 	}
 	now := time.Now()
+	return s.setPaymentStatus(ctx, payment.ID, orderID, models.PaymentRefunded, &now)
+}
+
+func (s *PaymentService) setPaymentStatus(ctx context.Context, paymentID, orderID string, status models.PaymentState, refundedAt *time.Time) error {
+	updates := map[string]interface{}{"status": status}
+	if refundedAt != nil {
+		updates["refunded_at"] = *refundedAt
+	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&models.Payment{}).Where("id = ? AND status <> ?", payment.ID, models.PaymentRefunded).
-			Updates(map[string]interface{}{
-				"status":      models.PaymentRefunded,
-				"refunded_at": now,
-			}).Error; err != nil {
+		if err := tx.Model(&models.Payment{}).Where("id = ? AND status <> ?", paymentID, models.PaymentRefunded).
+			Updates(updates).Error; err != nil {
 			return err
 		}
-		return tx.Model(&models.Order{}).Where("id = ?", orderID).
-			Update("payment_status", models.PaymentRefunded).Error
+		return tx.Model(&models.Order{}).Where("id = ?", orderID).Update("payment_status", status).Error
 	})
 }
 
@@ -622,6 +657,11 @@ func applyIntent(tx *gorm.DB, pi *stripe.PaymentIntent) (string, error) {
 		return "", err
 	}
 	if status == models.PaymentPaid {
+		if payment.Status != models.PaymentPaid {
+			if err := startOnDemandClock(tx, payment.OrderID, time.Now()); err != nil {
+				return "", err
+			}
+		}
 		return payment.OrderID, nil
 	}
 	return "", nil

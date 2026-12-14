@@ -53,14 +53,28 @@ func (s *OrderService) Create(ctx context.Context, customerID string, req dto.Cr
 		return nil, httpx.Internal(err)
 	}
 
+	kind := req.Kind
+	if kind == "" {
+		kind = models.OrderScheduled
+	}
+	loc, err := customerLocation(req.TimeZone)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
 	scheduledAt := req.ScheduledAt.Time
-	if scheduledAt.IsZero() {
+	if kind == models.OrderOnDemand {
+		if req.PaymentMethod == models.PaymentMethodCash {
+			return nil, httpx.ValidationError("lavagem imediata só pode ser paga com cartão ou Pix")
+		}
+		scheduledAt = now
+	} else if scheduledAt.IsZero() {
 		return nil, httpx.ValidationError("informe o horário do agendamento")
 	}
-	if !scheduledAt.After(time.Now()) {
+	if kind == models.OrderScheduled && !scheduledAt.After(now) {
 		return nil, httpx.ValidationError("o agendamento deve ser para o futuro")
 	}
-	if scheduledAt.Weekday() == time.Sunday {
+	if scheduledAt.In(loc).Weekday() == time.Sunday {
 		return nil, httpx.ValidationError("não atendemos aos domingos")
 	}
 
@@ -113,6 +127,13 @@ func (s *OrderService) Create(ctx context.Context, customerID string, req dto.Cr
 		totalCents = 0
 	}
 
+	// An on-demand order gets its real 5 minutes once paid (startOnDemandClock);
+	// until then this is how long the customer has to pay.
+	respondBy := now.Add(OnDemandWindow).UTC()
+	if kind == models.OrderScheduled {
+		respondBy = ScheduledRespondBy(now, scheduledAt, loc)
+	}
+
 	completionCode, err := newCompletionCode()
 	if err != nil {
 		return nil, httpx.Internal(err)
@@ -128,6 +149,8 @@ func (s *OrderService) Create(ctx context.Context, customerID string, req dto.Cr
 		PaymentMethod:  req.PaymentMethod,
 		PaymentStatus:  models.PaymentPending,
 		ScheduledAt:    scheduledAt,
+		Kind:           kind,
+		RespondBy:      &respondBy,
 		PriceCents:     priceCents,
 		DiscountCents:  discountCents,
 		TotalCents:     totalCents,
@@ -230,8 +253,7 @@ func (s *OrderService) ListForProvider(ctx context.Context, providerID string, p
 
 // ListAvailable returns unassigned requests for providers.
 func (s *OrderService) ListAvailable(ctx context.Context, page, pageSize int) ([]models.Order, int64, error) {
-	query := s.db.WithContext(ctx).Model(&models.Order{}).
-		Where("status = ? AND provider_id IS NULL", models.OrderRequested)
+	query := acceptable(s.db.WithContext(ctx).Model(&models.Order{}), time.Now())
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, httpx.Internal(err)
@@ -275,6 +297,12 @@ func (s *OrderService) Accept(ctx context.Context, providerID, orderID string) (
 	if order.Status != models.OrderRequested {
 		return nil, httpx.Conflict("pedido não está disponível para aceite")
 	}
+	if order.RespondBy != nil && !order.RespondBy.After(time.Now()) {
+		return nil, httpx.Conflict("o prazo para aceitar este pedido terminou")
+	}
+	if order.Kind == models.OrderOnDemand && order.PaymentStatus != models.PaymentPaid {
+		return nil, httpx.Conflict("pedido aguardando pagamento do cliente")
+	}
 	var profile models.ProviderProfile
 	if err := s.db.WithContext(ctx).Where("user_id = ?", providerID).First(&profile).Error; err != nil {
 		return nil, httpx.Forbidden("conclua seu cadastro de prestador primeiro")
@@ -285,8 +313,8 @@ func (s *OrderService) Accept(ctx context.Context, providerID, orderID string) (
 
 	now := time.Now()
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		result := tx.Model(&models.Order{}).
-			Where("id = ? AND provider_id IS NULL AND status = ?", orderID, models.OrderRequested).
+		// Compare-and-set: the first Washer wins; a late accept loses to the deadline job.
+		result := acceptable(tx.Model(&models.Order{}), now).Where("id = ?", orderID).
 			Updates(map[string]interface{}{
 				"provider_id": providerID,
 				"status":      models.OrderAccepted,
@@ -526,7 +554,16 @@ func (s *OrderService) withDetails(db *gorm.DB) *gorm.DB {
 		Preload("AddOns").
 		Preload("Provider.Provider").
 		Preload("Review").
-		Preload("Payment")
+		Preload("Payment").
+		Preload("Photos", func(d *gorm.DB) *gorm.DB { return d.Order("created_at") })
+}
+
+// acceptable narrows a query to orders a Washer may still accept at now:
+// unassigned, inside the reply deadline and, if on demand, already paid.
+func acceptable(db *gorm.DB, now time.Time) *gorm.DB {
+	return db.Where("status = ? AND provider_id IS NULL", models.OrderRequested).
+		Where("respond_by IS NULL OR respond_by > ?", now.UTC()).
+		Where("kind = ? OR payment_status = ?", models.OrderScheduled, models.PaymentPaid)
 }
 
 func canAccessOrder(order models.Order, userID string, role models.Role) bool {

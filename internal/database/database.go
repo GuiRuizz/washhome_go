@@ -96,6 +96,7 @@ func migrate(db *gorm.DB) error {
 		&models.Review{},
 		&models.Payment{},
 		&models.CompletionDispute{},
+		&models.ServicePhoto{},
 		&models.Seller{},
 		&models.SellerMember{},
 		&models.ProductCategory{},

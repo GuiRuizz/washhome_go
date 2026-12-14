@@ -26,9 +26,11 @@ type Payment struct {
 	FailureMessage        string        `gorm:"size:255" json:"failureMessage,omitempty"`
 	PaidAt                *time.Time    `json:"paidAt"`
 	RefundedAt            *time.Time    `json:"refundedAt"`
-	PaidOutAt             *time.Time    `json:"paidOutAt"`
-	CreatedAt             time.Time     `json:"createdAt"`
-	UpdatedAt             time.Time     `json:"updatedAt"`
+	// RefundClaimedAt marks the one caller allowed to ask Stripe for the refund.
+	RefundClaimedAt *time.Time `json:"-"`
+	PaidOutAt       *time.Time `json:"paidOutAt"`
+	CreatedAt       time.Time  `json:"createdAt"`
+	UpdatedAt       time.Time  `json:"updatedAt"`
 }
 
 func (p *Payment) BeforeCreate(_ *gorm.DB) error {
