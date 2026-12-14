@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
@@ -29,6 +30,13 @@ type PaymentService struct {
 	db      *gorm.DB
 	cfg     *config.Config
 	catalog *CatalogService
+	// storeIntent handles PaymentIntents of store orders (StoreService).
+	storeIntent func(tx *gorm.DB, pi *stripe.PaymentIntent) error
+}
+
+// OnStoreIntent routes webhook events of store orders to the store.
+func (s *PaymentService) OnStoreIntent(fn func(tx *gorm.DB, pi *stripe.PaymentIntent) error) {
+	s.storeIntent = fn
 }
 
 type IntentResult struct {
@@ -122,6 +130,10 @@ func (s *PaymentService) CreateIntent(ctx context.Context, order *models.Order, 
 	case models.PaymentMethodPix:
 		params.PaymentMethodTypes = []*string{stripe.String("pix")}
 	}
+	// Two payment screens opened at once get the same intent from Stripe
+	// instead of two chargeable ones. The replaced intent is part of the key,
+	// so switching method later still creates a new one.
+	params.SetIdempotencyKey(fmt.Sprintf("order-intent-%s-%s-%s", order.ID, method, existing.StripePaymentIntentID))
 
 	pi, err := paymentintent.New(params)
 	if err != nil {
@@ -314,20 +326,23 @@ func (s *PaymentService) RefundOrder(ctx context.Context, orderID string) error 
 		if !s.cfg.StripeEnabled() {
 			return httpx.ServiceUnavailable("Stripe não configurado")
 		}
-		if _, err := refund.New(&stripe.RefundParams{
+		params := &stripe.RefundParams{
 			PaymentIntent:   stripe.String(payment.StripePaymentIntentID),
 			Reason:          stripe.String("requested_by_customer"),
 			ReverseTransfer: stripe.Bool(true),
-		}); err != nil {
+		}
+		params.SetIdempotencyKey("order-refund-" + payment.StripePaymentIntentID)
+		if _, err := refund.New(params); err != nil {
 			return stripeError(err, "não foi possível reembolsar o pagamento")
 		}
 	}
 	now := time.Now()
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&payment).Updates(map[string]interface{}{
-			"status":      models.PaymentRefunded,
-			"refunded_at": now,
-		}).Error; err != nil {
+		if err := tx.Model(&models.Payment{}).Where("id = ? AND status <> ?", payment.ID, models.PaymentRefunded).
+			Updates(map[string]interface{}{
+				"status":      models.PaymentRefunded,
+				"refunded_at": now,
+			}).Error; err != nil {
 			return err
 		}
 		return tx.Model(&models.Order{}).Where("id = ?", orderID).
@@ -357,10 +372,11 @@ func (s *PaymentService) SettleOrder(ctx context.Context, order *models.Order) e
 		}
 		now := time.Now()
 		return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			if err := tx.Model(&payment).Updates(map[string]interface{}{
-				"status":  models.PaymentPaid,
-				"paid_at": now,
-			}).Error; err != nil {
+			if err := tx.Model(&models.Payment{}).Where("id = ? AND status <> ?", payment.ID, models.PaymentPaid).
+				Updates(map[string]interface{}{
+					"status":  models.PaymentPaid,
+					"paid_at": now,
+				}).Error; err != nil {
 				return err
 			}
 			return tx.Model(&models.Order{}).Where("id = ?", order.ID).
@@ -396,7 +412,7 @@ func (s *PaymentService) SettleOrder(ctx context.Context, order *models.Order) e
 		return nil
 	}
 
-	tr, err := transfer.New(&stripe.TransferParams{
+	params := &stripe.TransferParams{
 		Amount:        stripe.Int64(amount),
 		Currency:      stripe.String(payment.Currency),
 		Destination:   stripe.String(profile.StripeAccountID),
@@ -405,19 +421,24 @@ func (s *PaymentService) SettleOrder(ctx context.Context, order *models.Order) e
 			"order_id":   order.ID,
 			"payment_id": payment.ID,
 		},
-	})
+	}
+	// The completion and the payment webhook may both settle the same order:
+	// Stripe returns the first transfer for the same key instead of paying twice.
+	params.SetIdempotencyKey("order-transfer-" + order.ID)
+	tr, err := transfer.New(params)
 	if err != nil {
 		return stripeError(err, "não foi possível transferir o valor ao prestador")
 	}
 
 	now := time.Now()
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&payment).Updates(map[string]interface{}{
+		res := tx.Model(&models.Payment{}).Where("id = ? AND paid_out_at IS NULL", payment.ID).Updates(map[string]interface{}{
 			"stripe_transfer_id": tr.ID,
 			"paid_out_at":        now,
 			"provider_id":        *order.ProviderID,
-		}).Error; err != nil {
-			return err
+		})
+		if res.Error != nil || res.RowsAffected == 0 {
+			return res.Error // already recorded by the other caller: count the earnings once
 		}
 		return tx.Model(&profile).Update("total_earnings_cents",
 			gorm.Expr("total_earnings_cents + ?", amount)).Error
@@ -550,6 +571,12 @@ func (s *PaymentService) applyPaymentIntent(tx *gorm.DB, event stripe.Event) (st
 	var pi stripe.PaymentIntent
 	if err := json.Unmarshal(event.Data.Raw, &pi); err != nil {
 		return "", err
+	}
+	if pi.Metadata["store_order_id"] != "" {
+		if s.storeIntent == nil {
+			return "", nil
+		}
+		return "", s.storeIntent(tx, &pi)
 	}
 	return applyIntent(tx, &pi)
 }

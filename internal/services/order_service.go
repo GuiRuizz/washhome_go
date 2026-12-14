@@ -28,6 +28,9 @@ func NewOrderService(db *gorm.DB, payment *PaymentService, catalog *CatalogServi
 // Create calculates prices on the server and persists the order with its
 // add-ons. Prices are converted to cents to avoid floating point errors.
 func (s *OrderService) Create(ctx context.Context, customerID string, req dto.CreateOrderRequest) (*models.Order, error) {
+	if order := s.byIdempotencyKey(ctx, customerID, req.IdempotencyKey); order != nil {
+		return order, nil
+	}
 	var vehicle models.Vehicle
 	if err := s.db.WithContext(ctx).First(&vehicle, "id = ? AND user_id = ?", req.VehicleID, customerID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -129,6 +132,7 @@ func (s *OrderService) Create(ctx context.Context, customerID string, req dto.Cr
 		DiscountCents:  discountCents,
 		TotalCents:     totalCents,
 		Notes:          req.Notes,
+		IdempotencyKey: idemKey(req.IdempotencyKey),
 	}
 	if coupon != nil {
 		order.CouponCode = &coupon.Code
@@ -156,6 +160,10 @@ func (s *OrderService) Create(ctx context.Context, customerID string, req dto.Cr
 	})
 	if err != nil {
 		if isUniqueViolation(err) {
+			// The same request arrived twice at once: answer with the one that won.
+			if order := s.byIdempotencyKey(ctx, customerID, req.IdempotencyKey); order != nil {
+				return order, nil
+			}
 			return nil, httpx.Conflict("não foi possível gerar o pedido, tente novamente")
 		}
 		return nil, httpx.Internal(err)
@@ -168,6 +176,22 @@ func (s *OrderService) Create(ctx context.Context, customerID string, req dto.Cr
 	}
 
 	return s.Get(ctx, customerID, models.RoleCustomer, order.ID)
+}
+
+// byIdempotencyKey finds the customer's order created with this key, if any.
+func (s *OrderService) byIdempotencyKey(ctx context.Context, customerID, key string) *models.Order {
+	if key == "" {
+		return nil
+	}
+	var order models.Order
+	if err := s.db.WithContext(ctx).Select("id").First(&order, "customer_id = ? AND idempotency_key = ?", customerID, key).Error; err != nil {
+		return nil
+	}
+	out, err := s.Get(ctx, customerID, models.RoleCustomer, order.ID)
+	if err != nil {
+		return nil
+	}
+	return out
 }
 
 func (s *OrderService) ListForCustomer(ctx context.Context, customerID string, page, pageSize int, status string) ([]models.Order, int64, error) {
@@ -347,9 +371,17 @@ func (s *OrderService) applyStatus(ctx context.Context, order *models.Order, tar
 	case models.OrderCancelled:
 		updates["cancelled_at"] = now
 	}
-	if err := s.db.WithContext(ctx).Model(order).Updates(updates).Error; err != nil {
-		return nil, httpx.Internal(err)
+	// Compare-and-set on the status we read: two Washer taps, or a completion
+	// racing a cancellation, apply once; the loser gets 409.
+	res := s.db.WithContext(ctx).Model(&models.Order{}).
+		Where("id = ? AND status = ?", order.ID, order.Status).Updates(updates)
+	if res.Error != nil {
+		return nil, httpx.Internal(res.Error)
 	}
+	if res.RowsAffected == 0 {
+		return nil, errChanged
+	}
+	order.Status = target
 	if target == models.OrderCompleted {
 		if err := s.payment.SettleOrder(ctx, order); err != nil {
 			slog.Error("failed to settle completed order", "order_id", order.ID, "error", err)
@@ -404,12 +436,17 @@ func (s *OrderService) Cancel(ctx context.Context, actorID string, role models.R
 	}
 
 	now := time.Now()
-	if err := s.db.WithContext(ctx).Model(&order).Updates(map[string]interface{}{
+	res := s.db.WithContext(ctx).Model(&models.Order{}).
+		Where("id = ? AND status = ?", order.ID, order.Status).Updates(map[string]interface{}{
 		"status":              models.OrderCancelled,
 		"cancelled_at":        now,
 		"cancellation_reason": reason,
-	}).Error; err != nil {
-		return nil, httpx.Internal(err)
+	})
+	if res.Error != nil {
+		return nil, httpx.Internal(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return nil, errChanged
 	}
 	if err := s.payment.RefundOrder(ctx, order.ID); err != nil {
 		slog.Error("failed to refund cancelled order", "order_id", order.ID, "error", err)

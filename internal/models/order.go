@@ -88,8 +88,10 @@ const (
 
 // Order is a wash booking made by a customer.
 type Order struct {
-	ID                 string        `gorm:"type:varchar(24);primaryKey" json:"id"`
-	CustomerID         string        `gorm:"type:char(36);not null;index" json:"customerId"`
+	ID         string `gorm:"type:varchar(24);primaryKey" json:"id"`
+	CustomerID string `gorm:"type:char(36);not null;index" json:"customerId"`
+	// IdempotencyKey is the client's Idempotency-Key: a retried create returns this order.
+	IdempotencyKey     *string       `gorm:"size:64;uniqueIndex" json:"-"`
 	ProviderID         *string       `gorm:"type:char(36);index" json:"providerId"`
 	VehicleID          string        `gorm:"type:char(36);not null" json:"vehicleId"`
 	AddressID          string        `gorm:"type:char(36);not null" json:"addressId"`

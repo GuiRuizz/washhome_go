@@ -64,6 +64,10 @@ func (h *Handler) CreateOrder(c *gin.Context) {
 	if !bindJSON(c, &req) {
 		return
 	}
+	var ok bool
+	if req.IdempotencyKey, ok = idempotencyKey(c); !ok {
+		return
+	}
 	order, err := h.orders.Create(c.Request.Context(), middleware.CurrentUserID(c), req)
 	if err != nil {
 		httpx.RespondError(c, err)

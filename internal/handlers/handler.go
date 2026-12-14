@@ -21,6 +21,7 @@ type Handler struct {
 	// completion is set with SetCompletion (kept out of New's long signature).
 	completion *services.CompletionService
 	media      *services.MediaService
+	store      *services.StoreService
 }
 
 func (h *Handler) SetCompletion(c *services.CompletionService) { h.completion = c }
