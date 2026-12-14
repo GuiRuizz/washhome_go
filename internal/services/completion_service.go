@@ -6,18 +6,16 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
-	"io"
 	"math/big"
 	"mime/multipart"
-	"net/http"
-	"os"
-	"path/filepath"
+	"path"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/washhome/api/internal/httpx"
 	"github.com/washhome/api/internal/models"
+	"github.com/washhome/api/internal/storage"
 	"gorm.io/gorm"
 )
 
@@ -29,28 +27,24 @@ const (
 	completionCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" // no O/0, I/1
 	completionCodeLength   = 6
 	maxDisputePhotos       = 6
-	maxDisputePhotoBytes   = 5 << 20
 )
 
 var errCompletionCodeRequired = httpx.Conflict("informe o código de conclusão do cliente para finalizar o serviço")
 
-var allowedPhotoTypes = map[string]string{
-	"image/jpeg": ".jpg",
-	"image/png":  ".png",
-	"image/webp": ".webp",
-}
-
 type CompletionService struct {
-	db        *gorm.DB
-	orders    *OrderService
-	uploadDir string
+	db     *gorm.DB
+	orders *OrderService
+	store  storage.Store
 }
 
-func NewCompletionService(db *gorm.DB, orders *OrderService, uploadDir string) *CompletionService {
-	if uploadDir == "" {
-		uploadDir = "uploads"
-	}
-	return &CompletionService{db: db, orders: orders, uploadDir: uploadDir}
+func NewCompletionService(db *gorm.DB, orders *OrderService, store storage.Store) *CompletionService {
+	return &CompletionService{db: db, orders: orders, store: store}
+}
+
+// disputePhotoKey is where a dispute photo lives in the store; Photos keeps
+// only the file name ("1.jpg").
+func disputePhotoKey(disputeID, name string) string {
+	return "disputes/" + disputeID + "/" + name
 }
 
 func newCompletionCode() (string, error) {
@@ -182,74 +176,58 @@ func (s *CompletionService) OpenDispute(ctx context.Context, providerID, orderID
 		Reason:     reason,
 		Status:     models.DisputePending,
 	}
-	dir := filepath.Join(s.uploadDir, "disputes", dispute.ID)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return nil, httpx.Internal(err)
-	}
-	for i, header := range photos {
-		name, err := savePhoto(header, dir, i+1)
+	// Check every photo before storing any of them.
+	checked := make([]*photo, 0, len(photos))
+	for _, header := range photos {
+		p, err := readPhoto(header)
 		if err != nil {
-			os.RemoveAll(dir)
+			return nil, err
+		}
+		checked = append(checked, p)
+	}
+	cleanup := func() {
+		for _, name := range dispute.Photos {
+			_ = s.store.Delete(context.WithoutCancel(ctx), disputePhotoKey(dispute.ID, name))
+		}
+	}
+	for i, p := range checked {
+		name := fmt.Sprintf("%d%s", i+1, p.ext)
+		if err := p.put(ctx, s.store, disputePhotoKey(dispute.ID, name)); err != nil {
+			cleanup()
 			return nil, err
 		}
 		dispute.Photos = append(dispute.Photos, name)
 	}
 	if err := s.db.WithContext(ctx).Create(&dispute).Error; err != nil {
-		os.RemoveAll(dir)
+		cleanup()
 		return nil, httpx.Internal(err)
 	}
 	return &dispute, nil
 }
 
-// savePhoto checks the real file type (not the client's claim) and writes it.
-func savePhoto(header *multipart.FileHeader, dir string, index int) (string, error) {
-	if header.Size > maxDisputePhotoBytes {
-		return "", httpx.ValidationError("cada foto pode ter no máximo 5 MB")
-	}
-	src, err := header.Open()
-	if err != nil {
-		return "", httpx.BadRequest("não foi possível ler a foto enviada")
-	}
-	defer src.Close()
-
-	head := make([]byte, 512)
-	n, _ := io.ReadFull(src, head)
-	ext, ok := allowedPhotoTypes[http.DetectContentType(head[:n])]
-	if !ok {
-		return "", httpx.ValidationError("as fotos devem ser JPG, PNG ou WebP")
-	}
-	name := fmt.Sprintf("%d%s", index, ext)
-	dst, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o640)
-	if err != nil {
-		return "", httpx.Internal(err)
-	}
-	defer dst.Close()
-	if _, err := dst.Write(head[:n]); err != nil {
-		return "", httpx.Internal(err)
-	}
-	if _, err := io.Copy(dst, io.LimitReader(src, maxDisputePhotoBytes)); err != nil {
-		return "", httpx.Internal(err)
-	}
-	return name, nil
-}
-
-// PhotoPath returns the file of a dispute photo; only the Washer who sent it and
-// admins may see it.
-func (s *CompletionService) PhotoPath(ctx context.Context, userID string, role models.Role, disputeID string, index int) (string, error) {
+// Photo opens a dispute photo; only the Washer who sent it and admins may see it.
+func (s *CompletionService) Photo(ctx context.Context, userID string, role models.Role, disputeID string, index int) (*storage.Object, error) {
 	var dispute models.CompletionDispute
 	if err := s.db.WithContext(ctx).First(&dispute, "id = ?", disputeID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return "", httpx.NotFound("foto não encontrada")
+			return nil, httpx.NotFound("foto não encontrada")
 		}
-		return "", httpx.Internal(err)
+		return nil, httpx.Internal(err)
 	}
 	if role != models.RoleAdmin && dispute.ProviderID != userID {
-		return "", httpx.NotFound("foto não encontrada")
+		return nil, httpx.NotFound("foto não encontrada")
 	}
 	if index < 1 || index > len(dispute.Photos) {
-		return "", httpx.NotFound("foto não encontrada")
+		return nil, httpx.NotFound("foto não encontrada")
 	}
-	return filepath.Join(s.uploadDir, "disputes", dispute.ID, filepath.Base(dispute.Photos[index-1])), nil
+	obj, err := s.store.Get(ctx, disputePhotoKey(dispute.ID, path.Base(dispute.Photos[index-1])))
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, httpx.NotFound("foto não encontrada")
+		}
+		return nil, httpx.Internal(err)
+	}
+	return obj, nil
 }
 
 // LatestDispute returns the order's most recent dispute, or nil.

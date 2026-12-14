@@ -23,8 +23,15 @@ type Config struct {
 
 	GoogleClientIDs []string
 
-	// UploadDir stores files sent by users (completion dispute photos).
-	UploadDir               string
+	// UploadDir stores files sent by users (photos) when no S3 bucket is set.
+	UploadDir string
+	// S3* point at an S3-compatible bucket (MinIO, R2, B2, AWS). Empty
+	// S3Endpoint keeps files in UploadDir.
+	S3Endpoint              string
+	S3AccessKey             string
+	S3SecretKey             string
+	S3Bucket                string
+	S3Region                string
 	StripeSecretKey         string
 	StripePublishableKey    string
 	StripeWebhookSecret     string
@@ -60,6 +67,11 @@ func Load() (*Config, error) {
 		ResetTokenTTL:           getDuration("PASSWORD_RESET_TTL", time.Hour),
 		GoogleClientIDs:         splitCSV(getenv("GOOGLE_CLIENT_IDS", getenv("GOOGLE_CLIENT_ID", ""))),
 		UploadDir:               getenv("UPLOAD_DIR", "uploads"),
+		S3Endpoint:              getenv("S3_ENDPOINT", ""),
+		S3AccessKey:             getenv("S3_ACCESS_KEY", ""),
+		S3SecretKey:             getenv("S3_SECRET_KEY", ""),
+		S3Bucket:                getenv("S3_BUCKET", "washhome"),
+		S3Region:                getenv("S3_REGION", ""),
 		StripeSecretKey:         getenv("STRIPE_SECRET_KEY", ""),
 		StripePublishableKey:    getenv("STRIPE_PUBLISHABLE_KEY", ""),
 		StripeWebhookSecret:     getenv("STRIPE_WEBHOOK_SECRET", ""),

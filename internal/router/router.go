@@ -11,11 +11,13 @@ import (
 	"github.com/washhome/api/internal/models"
 	"github.com/washhome/api/internal/security"
 	"github.com/washhome/api/internal/services"
+	"github.com/washhome/api/internal/storage"
 	"gorm.io/gorm"
 )
 
-// New builds the Gin engine with all services, middleware and routes.
-func New(db *gorm.DB, cfg *config.Config) *gin.Engine {
+// New builds the Gin engine with all services, middleware and routes. store
+// keeps uploaded photos (see storage.New).
+func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	if cfg.IsProduction() {
 		gin.SetMode(gin.ReleaseMode)
 	}
@@ -30,7 +32,8 @@ func New(db *gorm.DB, cfg *config.Config) *gin.Engine {
 	providers := services.NewProviderService(db)
 	admin := services.NewAdminService(db, cfg)
 	h := handlers.New(db, cfg, authService, catalog, vehicles, addresses, orders, payments, providers, admin)
-	h.SetCompletion(services.NewCompletionService(db, orders, cfg.UploadDir))
+	h.SetCompletion(services.NewCompletionService(db, orders, store))
+	h.SetMedia(services.NewMediaService(db, store))
 
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery(), middleware.RequestID(), middleware.CORS(cfg.CORSOrigins))
@@ -48,6 +51,7 @@ func New(db *gorm.DB, cfg *config.Config) *gin.Engine {
 	api.GET("/catalog/time-slots", h.TimeSlots)
 	api.POST("/catalog/coupons/validate", h.ValidateCoupon)
 	api.GET("/providers", h.ListProviders)
+	api.GET("/media/avatars/:user/:file", h.Avatar)
 	api.GET("/providers/:id", h.GetProvider)
 
 	authGroup := api.Group("/auth")
@@ -67,6 +71,8 @@ func New(db *gorm.DB, cfg *config.Config) *gin.Engine {
 	protected.GET("/users/me", h.Me)
 	protected.PATCH("/users/me", h.UpdateMe)
 	protected.POST("/users/me/become-provider", h.BecomeProvider)
+	protected.PUT("/users/me/photo", h.UploadMyPhoto)
+	protected.DELETE("/users/me/photo", h.DeleteMyPhoto)
 
 	protected.GET("/vehicles", h.ListVehicles)
 	protected.POST("/vehicles", h.CreateVehicle)
