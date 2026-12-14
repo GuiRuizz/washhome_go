@@ -42,7 +42,7 @@ func (h *Handler) ListOrders(c *gin.Context) {
 
 func (h *Handler) AvailableOrders(c *gin.Context) {
 	page, pageSize := httpx.Pagination(c)
-	orders, total, err := h.orders.ListAvailable(c.Request.Context(), page, pageSize)
+	orders, total, err := h.orders.ListAvailable(c.Request.Context(), middleware.CurrentUserID(c), page, pageSize)
 	if err != nil {
 		httpx.RespondError(c, err)
 		return

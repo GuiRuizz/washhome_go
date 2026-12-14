@@ -135,7 +135,8 @@ func (h *Handler) reviewDispute(c *gin.Context, approve bool) {
 }
 
 // AddServicePhotos takes "before" photos from the customer or "after" photos
-// from the Washer (multipart field "photos") and returns the updated order.
+// from the Washer (multipart fields "photos" and "itemId", the car) and returns
+// the updated order.
 func (h *Handler) AddServicePhotos(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxDisputeUploadBytes)
 	form, err := c.MultipartForm()
@@ -144,7 +145,11 @@ func (h *Handler) AddServicePhotos(c *gin.Context) {
 		return
 	}
 	ctx, userID, role := c.Request.Context(), middleware.CurrentUserID(c), middleware.CurrentRole(c)
-	if _, err := h.completion.AddPhotos(ctx, userID, role, c.Param("id"), form.File["photos"]); err != nil {
+	itemID := ""
+	if v := form.Value["itemId"]; len(v) > 0 {
+		itemID = v[0]
+	}
+	if _, err := h.completion.AddPhotos(ctx, userID, role, c.Param("id"), itemID, form.File["photos"]); err != nil {
 		httpx.RespondError(c, err)
 		return
 	}

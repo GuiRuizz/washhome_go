@@ -28,12 +28,13 @@ type fakeStripe struct {
 	status     map[string]string // PaymentIntent id -> status
 	refunds    atomic.Int32
 	cancels    atomic.Int32
-	failRefund atomic.Int32 // next N refunds answer 500
+	failRefund atomic.Int32      // next N refunds answer 500
+	amounts    map[string]string // PaymentIntent id -> amount charged
 }
 
 func newFakeStripe(t *testing.T, cfg *config.Config) *fakeStripe {
 	t.Helper()
-	f := &fakeStripe{status: map[string]string{}}
+	f := &fakeStripe{status: map[string]string{}, amounts: map[string]string{}}
 	srv := httptest.NewServer(http.HandlerFunc(f.serve))
 	stripe.SetBackend(stripe.APIBackend, stripe.GetBackendWithConfig(stripe.APIBackend, &stripe.BackendConfig{
 		URL:               stripe.String(srv.URL),
@@ -62,6 +63,8 @@ func (f *fakeStripe) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && path == "payment_intents":
 		id := fmt.Sprintf("pi_%d", len(f.status)+1)
 		f.status[id] = "requires_payment_method"
+		_ = r.ParseForm()
+		f.amounts[id] = r.PostForm.Get("amount")
 		out = intent(id)
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "payment_intents/"):
 		out = intent(strings.TrimPrefix(path, "payment_intents/"))
@@ -100,6 +103,7 @@ type deadlineEnv struct {
 	h                  http.Handler
 	db                 *gorm.DB
 	stripe             *fakeStripe
+	cfg                *config.Config
 	jobs               *services.OrderService
 	customer, washer   string
 	vehicleID, address any
@@ -108,7 +112,7 @@ type deadlineEnv struct {
 func newDeadlineEnv(t *testing.T) *deadlineEnv {
 	t.Helper()
 	h, cfg, db := newTestEnv(t)
-	env := &deadlineEnv{h: h, db: db, stripe: newFakeStripe(t, cfg)}
+	env := &deadlineEnv{h: h, db: db, stripe: newFakeStripe(t, cfg), cfg: cfg}
 	catalog := services.NewCatalogService(db)
 	env.jobs = services.NewOrderService(db, services.NewPaymentService(db, cfg, catalog), catalog)
 	env.customer = accessToken(t, login(t, h, "demo@washhome.com", "123456"))
@@ -156,7 +160,7 @@ func TestOnDemandExpiresAfterFiveMinutesWithOneRefund(t *testing.T) {
 	e := newDeadlineEnv(t)
 	ctx := context.Background()
 
-	// Cash is refused: there would be nothing to refund.
+	// Cash is refused (no new order takes it).
 	do(t, e.h, http.MethodPost, "/api/v1/orders", e.customer, map[string]any{
 		"vehicleId": e.vehicleID, "addressId": e.address, "serviceId": "srv-simples", "paymentMethod": "cash", "kind": "on_demand",
 	}, http.StatusUnprocessableEntity)
@@ -224,9 +228,7 @@ func TestOnDemandCustomerCancelRefundsInFull(t *testing.T) {
 
 func TestOnDemandConcurrentAcceptOneWinnerAndNoExpiry(t *testing.T) {
 	e := newDeadlineEnv(t)
-	washerB := accessToken(t, dataObject(t, do(t, e.h, http.MethodPost, "/api/v1/auth/register", "", map[string]any{
-		"name": "Outro Washer", "email": "washer2@example.com", "phone": "11988887777", "password": "secret123", "role": "provider",
-	}, http.StatusCreated)))
+	washerB := newWasher(t, e.h, "washer2@example.com", "11988887777")
 	id, paidAt := e.paidOnDemand(t)
 
 	tokens := []string{e.washer, washerB}
@@ -295,7 +297,7 @@ func TestScheduledOrderDeadlineIsStoredAndEnforced(t *testing.T) {
 	}
 	// Tomorrow (or Monday after a Sunday): 1 or 2 days ahead, so 1h. The exact
 	// 2/3-day boundary is covered by TestScheduledRespondBy.
-	near := e.order(t, map[string]any{"scheduledAt": at(1), "paymentMethod": "cash"})
+	near := e.order(t, map[string]any{"scheduledAt": at(1)})
 	if d := respondIn(near); d != time.Hour {
 		t.Fatalf("1 day ahead: respond in %v, want 1h", d)
 	}
@@ -315,8 +317,15 @@ func TestScheduledOrderDeadlineIsStoredAndEnforced(t *testing.T) {
 }
 
 func postPhotos(h http.Handler, orderID, token string, photos ...[]byte) (int, map[string]any) {
+	return postPhotosWith(h, orderID, token, nil, photos...)
+}
+
+func postPhotosWith(h http.Handler, orderID, token string, fields map[string]string, photos ...[]byte) (int, map[string]any) {
 	var body bytes.Buffer
 	w := multipart.NewWriter(&body)
+	for k, v := range fields {
+		_ = w.WriteField(k, v)
+	}
 	for i, p := range photos {
 		part, _ := w.CreateFormFile("photos", fmt.Sprintf("%d.png", i))
 		_, _ = part.Write(p)

@@ -76,6 +76,9 @@ func Open(cfg *config.Config) (*gorm.DB, error) {
 			return nil, fmt.Errorf("seed: %w", err)
 		}
 	}
+	if err := backfill(db); err != nil {
+		return nil, fmt.Errorf("backfill: %w", err)
+	}
 
 	slog.Info("database ready", "driver", cfg.DBDriver)
 	return db, nil
@@ -92,11 +95,15 @@ func migrate(db *gorm.DB) error {
 		&models.Coupon{},
 		&models.VehicleMultiplier{},
 		&models.Order{},
+		&models.OrderItem{},
 		&models.OrderAddOn{},
 		&models.Review{},
 		&models.Payment{},
 		&models.CompletionDispute{},
 		&models.ServicePhoto{},
+		&models.PixKeyChange{},
+		&models.WalletEntry{},
+		&models.WalletPayout{},
 		&models.Seller{},
 		&models.SellerMember{},
 		&models.ProductCategory{},

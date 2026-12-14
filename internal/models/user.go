@@ -68,22 +68,26 @@ func (u *User) BeforeCreate(_ *gorm.DB) error {
 
 // ProviderProfile extends a user with the data needed to work as a washer.
 type ProviderProfile struct {
-	ID                     string    `gorm:"type:char(36);primaryKey" json:"id"`
-	UserID                 string    `gorm:"type:char(36);uniqueIndex;not null" json:"userId"`
-	Bio                    string    `gorm:"size:500" json:"bio"`
-	Tools                  string    `gorm:"size:255" json:"tools"`
-	Rating                 float64   `gorm:"not null;default:5" json:"rating"`
-	RatingCount            int       `gorm:"not null;default:0" json:"ratingCount"`
-	Lat                    float64   `json:"lat"`
-	Lng                    float64   `json:"lng"`
-	IsAvailable            bool      `gorm:"not null;default:true;index" json:"isAvailable"`
-	IsVerified             bool      `gorm:"not null;default:false" json:"isVerified"`
-	StripeAccountID        string    `gorm:"size:64;index" json:"-"`
-	StripeOnboarded        bool      `gorm:"not null;default:false" json:"stripeOnboarded"`
-	StripeDetailsSubmitted bool      `gorm:"not null;default:false" json:"-"`
-	TotalEarningsCents     int64     `gorm:"not null;default:0" json:"totalEarningsCents"`
-	CreatedAt              time.Time `json:"createdAt"`
-	UpdatedAt              time.Time `json:"updatedAt"`
+	ID          string  `gorm:"type:char(36);primaryKey" json:"id"`
+	UserID      string  `gorm:"type:char(36);uniqueIndex;not null" json:"userId"`
+	Bio         string  `gorm:"size:500" json:"bio"`
+	Tools       string  `gorm:"size:255" json:"tools"`
+	Rating      float64 `gorm:"not null;default:5" json:"rating"`
+	RatingCount int     `gorm:"not null;default:0" json:"ratingCount"`
+	Lat         float64 `json:"lat"`
+	Lng         float64 `json:"lng"`
+	// IsAvailable starts false: a provider turns it on after adding a Pix key.
+	IsAvailable            bool   `gorm:"not null;default:false;index" json:"isAvailable"`
+	IsVerified             bool   `gorm:"not null;default:false" json:"isVerified"`
+	StripeAccountID        string `gorm:"size:64;index" json:"-"`
+	StripeOnboarded        bool   `gorm:"not null;default:false" json:"stripeOnboarded"`
+	StripeDetailsSubmitted bool   `gorm:"not null;default:false" json:"-"`
+	TotalEarningsCents     int64  `gorm:"not null;default:0" json:"totalEarningsCents"`
+	// PixKey receives wallet payouts; without one the provider can't work.
+	PixKeyType PixKeyType `gorm:"size:10" json:"-"`
+	PixKey     string     `gorm:"size:140" json:"-"`
+	CreatedAt  time.Time  `json:"createdAt"`
+	UpdatedAt  time.Time  `json:"updatedAt"`
 
 	User User `gorm:"foreignKey:UserID" json:"-"`
 }

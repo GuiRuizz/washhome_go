@@ -33,6 +33,7 @@ type Provider struct {
 	Lng             float64   `json:"lng"`
 	IsAvailable     bool      `json:"isAvailable"`
 	IsVerified      bool      `json:"isVerified"`
+	HasPixKey       bool      `json:"hasPixKey"`
 	StripeOnboarded bool      `json:"stripeOnboarded"`
 	TotalEarned     float64   `json:"totalEarned"`
 	CreatedAt       time.Time `json:"createdAt,omitempty"`
@@ -89,6 +90,7 @@ func FromProvider(profile models.ProviderProfile, user models.User) Provider {
 		Lng:             profile.Lng,
 		IsAvailable:     profile.IsAvailable,
 		IsVerified:      profile.IsVerified,
+		HasPixKey:       profile.PixKey != "",
 		StripeOnboarded: profile.StripeOnboarded,
 		TotalEarned:     CentsToReais(profile.TotalEarningsCents),
 		CreatedAt:       profile.CreatedAt,

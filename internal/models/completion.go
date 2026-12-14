@@ -57,7 +57,7 @@ const (
 	PhotoAfter PhotoStage = "after"
 )
 
-// MaxPhotosPerStage limits the before/after photos of one order.
+// MaxPhotosPerStage limits the before/after photos of each car of an order.
 const MaxPhotosPerStage = 5
 
 var errPhotoImmutable = errors.New("fotos do serviço não podem ser alteradas nem apagadas")
@@ -65,10 +65,12 @@ var errPhotoImmutable = errors.New("fotos do serviço não podem ser alteradas n
 // ServicePhoto is evidence of an order's state before or after the wash. It is
 // write-once: the hooks refuse updates and deletes made through GORM.
 type ServicePhoto struct {
-	ID         string     `gorm:"type:char(36);primaryKey" json:"id"`
-	OrderID    string     `gorm:"type:varchar(24);not null;index" json:"orderId"`
-	UploaderID string     `gorm:"type:char(36);not null" json:"uploaderId"`
-	Stage      PhotoStage `gorm:"size:10;not null" json:"stage"`
+	ID         string `gorm:"type:char(36);primaryKey" json:"id"`
+	OrderID    string `gorm:"type:varchar(24);not null;index" json:"orderId"`
+	UploaderID string `gorm:"type:char(36);not null" json:"uploaderId"`
+	// OrderItemID is the car in the photo (empty on photos from before items).
+	OrderItemID *string    `gorm:"type:char(36);index" json:"orderItemId"`
+	Stage       PhotoStage `gorm:"size:10;not null" json:"stage"`
 	// File is the name under orders/<order>/ in the store ("<id>.jpg").
 	File      string    `gorm:"size:60;not null" json:"-"`
 	CreatedAt time.Time `json:"createdAt"`

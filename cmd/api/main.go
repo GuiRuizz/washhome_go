@@ -53,6 +53,8 @@ func main() {
 	defer stopJobs()
 	catalog := services.NewCatalogService(db)
 	go services.NewOrderService(db, services.NewPaymentService(db, cfg, catalog), catalog).RunDeadlines(jobs, 30*time.Second)
+	// Wednesday Pix payouts, resends of failed ones (see WalletService.RunPayouts).
+	go services.NewWalletService(db, services.ManualPix{}).RunPayoutsEvery(jobs, 5*time.Minute)
 	server := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           engine,

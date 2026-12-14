@@ -39,8 +39,9 @@ func photoStage(order models.Order, userID string, role models.Role) (models.Pho
 	return "", httpx.Forbidden("você não tem acesso a este pedido")
 }
 
-// AddPhotos stores the uploaded photos as the stage the user's role allows.
-func (s *CompletionService) AddPhotos(ctx context.Context, userID string, role models.Role, orderID string, files []*multipart.FileHeader) ([]models.ServicePhoto, error) {
+// AddPhotos stores the uploaded photos of one car (itemID; optional when the
+// order has a single car) as the stage the user's role allows.
+func (s *CompletionService) AddPhotos(ctx context.Context, userID string, role models.Role, orderID, itemID string, files []*multipart.FileHeader) ([]models.ServicePhoto, error) {
 	var order models.Order
 	if err := s.db.WithContext(ctx).First(&order, "id = ?", orderID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -51,6 +52,20 @@ func (s *CompletionService) AddPhotos(ctx context.Context, userID string, role m
 	stage, err := photoStage(order, userID, role)
 	if err != nil {
 		return nil, err
+	}
+	var items []models.OrderItem
+	if err := s.db.WithContext(ctx).Select("id").Where("order_id = ?", order.ID).Find(&items).Error; err != nil {
+		return nil, httpx.Internal(err)
+	}
+	if itemID == "" && len(items) == 1 {
+		itemID = items[0].ID
+	}
+	found := false
+	for _, it := range items {
+		found = found || it.ID == itemID
+	}
+	if !found {
+		return nil, httpx.ValidationError("escolha o carro das fotos")
 	}
 	if len(files) == 0 || len(files) > models.MaxPhotosPerStage {
 		return nil, httpx.ValidationError(fmt.Sprintf("envie de 1 a %d fotos", models.MaxPhotosPerStage))
@@ -79,7 +94,7 @@ func (s *CompletionService) AddPhotos(ctx context.Context, userID string, role m
 			cleanup()
 			return nil, err
 		}
-		photos = append(photos, models.ServicePhoto{ID: id, OrderID: order.ID, UploaderID: userID, Stage: stage, File: file})
+		photos = append(photos, models.ServicePhoto{ID: id, OrderID: order.ID, OrderItemID: &itemID, UploaderID: userID, Stage: stage, File: file})
 	}
 
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -93,11 +108,11 @@ func (s *CompletionService) AddPhotos(ctx context.Context, userID string, role m
 			return errChanged
 		}
 		var count int64
-		if err := tx.Model(&models.ServicePhoto{}).Where("order_id = ? AND stage = ?", order.ID, stage).Count(&count).Error; err != nil {
+		if err := tx.Model(&models.ServicePhoto{}).Where("order_id = ? AND order_item_id = ? AND stage = ?", order.ID, itemID, stage).Count(&count).Error; err != nil {
 			return err
 		}
 		if left := models.MaxPhotosPerStage - int(count); len(photos) > left {
-			return httpx.ValidationError(fmt.Sprintf("limite de %d fotos por etapa; ainda cabem %d", models.MaxPhotosPerStage, max(left, 0)))
+			return httpx.ValidationError(fmt.Sprintf("limite de %d fotos por carro em cada etapa; ainda cabem %d", models.MaxPhotosPerStage, max(left, 0)))
 		}
 		return tx.Create(&photos).Error
 	})

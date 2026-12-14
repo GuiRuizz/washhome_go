@@ -132,25 +132,55 @@ type Order struct {
 	CreatedAt          time.Time `json:"createdAt"`
 	UpdatedAt          time.Time `json:"updatedAt"`
 
-	Vehicle  *Vehicle       `gorm:"foreignKey:VehicleID" json:"vehicle,omitempty"`
-	Address  *Address       `gorm:"foreignKey:AddressID" json:"address,omitempty"`
-	Service  *Service       `gorm:"foreignKey:ServiceID" json:"service,omitempty"`
-	Customer *User          `gorm:"foreignKey:CustomerID" json:"customer,omitempty"`
-	Provider *User          `gorm:"foreignKey:ProviderID" json:"provider,omitempty"`
-	AddOns   []OrderAddOn   `gorm:"foreignKey:OrderID" json:"addOns"`
-	Payment  *Payment       `gorm:"foreignKey:OrderID" json:"payment,omitempty"`
-	Review   *Review        `gorm:"foreignKey:OrderID" json:"review,omitempty"`
-	Photos   []ServicePhoto `gorm:"foreignKey:OrderID" json:"photos,omitempty"`
+	Vehicle  *Vehicle     `gorm:"foreignKey:VehicleID" json:"vehicle,omitempty"`
+	Address  *Address     `gorm:"foreignKey:AddressID" json:"address,omitempty"`
+	Service  *Service     `gorm:"foreignKey:ServiceID" json:"service,omitempty"`
+	Customer *User        `gorm:"foreignKey:CustomerID" json:"customer,omitempty"`
+	Provider *User        `gorm:"foreignKey:ProviderID" json:"provider,omitempty"`
+	AddOns   []OrderAddOn `gorm:"foreignKey:OrderID" json:"addOns"`
+	// Items are the cars of the order; VehicleID/ServiceID mirror the first one.
+	Items   []OrderItem    `gorm:"foreignKey:OrderID" json:"items"`
+	Payment *Payment       `gorm:"foreignKey:OrderID" json:"payment,omitempty"`
+	Review  *Review        `gorm:"foreignKey:OrderID" json:"review,omitempty"`
+	Photos  []ServicePhoto `gorm:"foreignKey:OrderID" json:"photos,omitempty"`
 }
 
-// OrderAddOn stores a price snapshot of an add-on used by an order.
+// MaxOrderItems is how many cars one order may have.
+const MaxOrderItems = 5
+
+// OrderItem is one car of an order with its own service, add-ons and price
+// (service base x vehicle-type multiplier + add-ons, before the coupon).
+type OrderItem struct {
+	ID          string    `gorm:"type:char(36);primaryKey" json:"id"`
+	OrderID     string    `gorm:"type:varchar(24);not null;index" json:"orderId"`
+	Position    int       `gorm:"not null;default:0" json:"position"`
+	VehicleID   string    `gorm:"type:char(36);not null" json:"vehicleId"`
+	ServiceID   string    `gorm:"type:varchar(60);not null" json:"serviceId"`
+	VehicleType string    `gorm:"size:20;not null" json:"vehicleType"`
+	PriceCents  int64     `gorm:"not null" json:"priceCents"`
+	CreatedAt   time.Time `json:"createdAt"`
+
+	Vehicle *Vehicle     `gorm:"foreignKey:VehicleID" json:"vehicle,omitempty"`
+	Service *Service     `gorm:"foreignKey:ServiceID" json:"service,omitempty"`
+	AddOns  []OrderAddOn `gorm:"foreignKey:OrderItemID" json:"addOns"`
+}
+
+func (i *OrderItem) BeforeCreate(_ *gorm.DB) error {
+	if i.ID == "" {
+		i.ID = uuid.NewString()
+	}
+	return nil
+}
+
+// OrderAddOn stores a price snapshot of an add-on used by an order item.
 type OrderAddOn struct {
-	ID         string    `gorm:"type:char(36);primaryKey" json:"id"`
-	OrderID    string    `gorm:"type:varchar(24);not null;index" json:"orderId"`
-	AddOnID    string    `gorm:"type:varchar(60);not null" json:"addOnId"`
-	Name       string    `gorm:"size:120;not null" json:"name"`
-	PriceCents int64     `gorm:"not null" json:"priceCents"`
-	CreatedAt  time.Time `json:"createdAt"`
+	ID          string    `gorm:"type:char(36);primaryKey" json:"id"`
+	OrderID     string    `gorm:"type:varchar(24);not null;index" json:"orderId"`
+	OrderItemID *string   `gorm:"type:char(36);index" json:"orderItemId"`
+	AddOnID     string    `gorm:"type:varchar(60);not null" json:"addOnId"`
+	Name        string    `gorm:"size:120;not null" json:"name"`
+	PriceCents  int64     `gorm:"not null" json:"priceCents"`
+	CreatedAt   time.Time `json:"createdAt"`
 }
 
 func (o *OrderAddOn) BeforeCreate(_ *gorm.DB) error {

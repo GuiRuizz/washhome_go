@@ -15,7 +15,6 @@ import (
 	"github.com/stripe/stripe-go/v82/accountlink"
 	"github.com/stripe/stripe-go/v82/paymentintent"
 	"github.com/stripe/stripe-go/v82/refund"
-	"github.com/stripe/stripe-go/v82/transfer"
 	"github.com/stripe/stripe-go/v82/webhook"
 	"github.com/washhome/api/internal/config"
 	"github.com/washhome/api/internal/dto"
@@ -353,9 +352,8 @@ func (s *PaymentService) RefundOrder(ctx context.Context, orderID string) error 
 			return nil // another caller is refunding it, or already did
 		}
 		params := &stripe.RefundParams{
-			PaymentIntent:   stripe.String(payment.StripePaymentIntentID),
-			Reason:          stripe.String("requested_by_customer"),
-			ReverseTransfer: stripe.Bool(true),
+			PaymentIntent: stripe.String(payment.StripePaymentIntentID),
+			Reason:        stripe.String("requested_by_customer"),
 		}
 		params.SetIdempotencyKey("order-refund-" + payment.StripePaymentIntentID)
 		if _, err := refund.New(params); err != nil {
@@ -385,9 +383,9 @@ func (s *PaymentService) setPaymentStatus(ctx context.Context, paymentID, orderI
 	})
 }
 
-// SettleOrder releases the provider share after a completed order. For cash the
-// payment is just marked as paid; for Stripe payments a Connect transfer is
-// created when the provider has completed onboarding.
+// SettleOrder releases the provider share after a completed order. For (old)
+// cash orders the payment is just marked as paid; a paid card/Pix order
+// credits the provider's wallet.
 func (s *PaymentService) SettleOrder(ctx context.Context, order *models.Order) error {
 	var payment models.Payment
 	err := s.db.WithContext(ctx).Where("order_id = ?", order.ID).First(&payment).Error
@@ -419,64 +417,31 @@ func (s *PaymentService) SettleOrder(ctx context.Context, order *models.Order) e
 		})
 	}
 
-	if payment.Status != models.PaymentPaid {
-		return nil
-	}
-	if order.ProviderID == nil {
-		return nil
-	}
-	if !s.cfg.StripeEnabled() {
+	if payment.Status != models.PaymentPaid || order.ProviderID == nil {
 		return nil
 	}
 
-	var profile models.ProviderProfile
-	if err := s.db.WithContext(ctx).Where("user_id = ?", *order.ProviderID).First(&profile).Error; err != nil {
-		return httpx.Internal(err)
-	}
-	if profile.StripeAccountID == "" || !profile.StripeOnboarded {
-		slog.Warn("provider payout pending: Stripe Connect not ready",
-			"provider_id", *order.ProviderID, "order_id", order.ID)
-		return nil
-	}
-
+	// The provider's share goes to the wallet (paid out by Pix on Wednesdays or
+	// on request), not to a Stripe Connect account. Once per order: the
+	// completion and the payment webhook may both get here.
 	amount := payment.ProviderAmountCents
 	if amount <= 0 {
 		amount = payment.AmountCents - payment.PlatformFeeCents
 	}
-	if amount <= 0 {
-		return nil
+	completedAt := time.Now()
+	if order.CompletedAt != nil {
+		completedAt = *order.CompletedAt
 	}
-
-	params := &stripe.TransferParams{
-		Amount:        stripe.Int64(amount),
-		Currency:      stripe.String(payment.Currency),
-		Destination:   stripe.String(profile.StripeAccountID),
-		TransferGroup: stripe.String(order.ID),
-		Metadata: map[string]string{
-			"order_id":   order.ID,
-			"payment_id": payment.ID,
-		},
-	}
-	// The completion and the payment webhook may both settle the same order:
-	// Stripe returns the first transfer for the same key instead of paying twice.
-	params.SetIdempotencyKey("order-transfer-" + order.ID)
-	tr, err := transfer.New(params)
-	if err != nil {
-		return stripeError(err, "não foi possível transferir o valor ao prestador")
-	}
-
-	now := time.Now()
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		res := tx.Model(&models.Payment{}).Where("id = ? AND paid_out_at IS NULL", payment.ID).Updates(map[string]interface{}{
-			"stripe_transfer_id": tr.ID,
-			"paid_out_at":        now,
-			"provider_id":        *order.ProviderID,
-		})
-		if res.Error != nil || res.RowsAffected == 0 {
-			return res.Error // already recorded by the other caller: count the earnings once
+		credited, err := creditOrder(tx, *order.ProviderID, order.ID, amount, completedAt)
+		if err != nil || !credited {
+			return err
 		}
-		return tx.Model(&profile).Update("total_earnings_cents",
-			gorm.Expr("total_earnings_cents + ?", amount)).Error
+		if err := tx.Model(&models.Payment{}).Where("id = ?", payment.ID).Update("provider_id", *order.ProviderID).Error; err != nil {
+			return err
+		}
+		return tx.Model(&models.ProviderProfile{}).Where("user_id = ?", *order.ProviderID).
+			Update("total_earnings_cents", gorm.Expr("total_earnings_cents + ?", amount)).Error
 	})
 }
 

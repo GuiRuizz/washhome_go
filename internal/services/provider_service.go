@@ -66,6 +66,11 @@ func (s *ProviderService) UpdateMine(ctx context.Context, userID string, req dto
 		updates["lng"] = *req.Lng
 	}
 	if req.IsAvailable != nil {
+		if *req.IsAvailable {
+			if err := RequirePixKey(ctx, s.db, userID); err != nil {
+				return nil, err
+			}
+		}
 		updates["is_available"] = *req.IsAvailable
 	}
 
@@ -90,6 +95,11 @@ func (s *ProviderService) UpdateMine(ctx context.Context, userID string, req dto
 }
 
 func (s *ProviderService) SetAvailability(ctx context.Context, userID string, available bool) (*models.ProviderProfile, error) {
+	if available {
+		if err := RequirePixKey(ctx, s.db, userID); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.db.WithContext(ctx).Model(&models.ProviderProfile{}).
 		Where("user_id = ?", userID).Update("is_available", available).Error; err != nil {
 		return nil, httpx.Internal(err)
@@ -107,6 +117,15 @@ func (s *ProviderService) Earnings(ctx context.Context, providerID string) (*dto
 		return nil, httpx.Internal(err)
 	}
 
+	var credited []string
+	if err := s.db.WithContext(ctx).Model(&models.WalletEntry{}).
+		Where("provider_id = ? AND kind = ?", providerID, models.EntryServiceCredit).Pluck("order_id", &credited).Error; err != nil {
+		return nil, httpx.Internal(err)
+	}
+	inWallet := map[string]bool{}
+	for _, id := range credited {
+		inWallet[id] = true
+	}
 	summary := &dto.EarningsSummary{
 		Currency: "brl",
 		Payments: make([]dto.EarningsItem, 0, len(orders)),
@@ -118,7 +137,7 @@ func (s *ProviderService) Earnings(ctx context.Context, providerID string) (*dto
 		payment := order.Payment
 		summary.CompletedOrders++
 		summary.TotalPlatformFee += dto.CentsToReais(payment.PlatformFeeCents)
-		if payment.PaidOutAt != nil || payment.Method == models.PaymentMethodCash {
+		if payment.PaidOutAt != nil || payment.Method == models.PaymentMethodCash || inWallet[order.ID] {
 			summary.TotalEarned += dto.CentsToReais(payment.ProviderAmountCents)
 		} else {
 			summary.TotalPending += dto.CentsToReais(payment.ProviderAmountCents)
@@ -128,6 +147,8 @@ func (s *ProviderService) Earnings(ctx context.Context, providerID string) (*dto
 			status = "paid_out"
 		} else if payment.Method == models.PaymentMethodCash {
 			status = "cash_collected"
+		} else if inWallet[order.ID] {
+			status = "in_wallet"
 		}
 		summary.Payments = append(summary.Payments, dto.EarningsItem{
 			OrderID:        order.ID,

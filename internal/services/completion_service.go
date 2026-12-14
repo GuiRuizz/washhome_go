@@ -247,6 +247,8 @@ func (s *CompletionService) ListDisputes(ctx context.Context, status string) ([]
 	q := s.db.WithContext(ctx).
 		Preload("Order.Service").Preload("Order.Vehicle").Preload("Order.Address").Preload("Order.Customer").
 		Preload("Order.Photos", func(d *gorm.DB) *gorm.DB { return d.Order("created_at") }).
+		Preload("Order.Items.Vehicle", func(d *gorm.DB) *gorm.DB { return d.Unscoped() }).
+		Preload("Order.Items.Service").
 		Preload("Provider").
 		Order("created_at DESC").Limit(100)
 	if status != "" {
