@@ -59,6 +59,9 @@ func Seed(db *gorm.DB) error {
 	if err := seedDemoAccounts(db); err != nil {
 		return err
 	}
+	if err := seedStore(db); err != nil {
+		return err
+	}
 
 	slog.Info("catalog seeded")
 	return nil

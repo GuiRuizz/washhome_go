@@ -29,6 +29,13 @@ type PaymentService struct {
 	db      *gorm.DB
 	cfg     *config.Config
 	catalog *CatalogService
+	// storeIntent handles PaymentIntents of store orders (StoreService).
+	storeIntent func(tx *gorm.DB, pi *stripe.PaymentIntent) error
+}
+
+// OnStoreIntent routes webhook events of store orders to the store.
+func (s *PaymentService) OnStoreIntent(fn func(tx *gorm.DB, pi *stripe.PaymentIntent) error) {
+	s.storeIntent = fn
 }
 
 type IntentResult struct {
@@ -550,6 +557,12 @@ func (s *PaymentService) applyPaymentIntent(tx *gorm.DB, event stripe.Event) (st
 	var pi stripe.PaymentIntent
 	if err := json.Unmarshal(event.Data.Raw, &pi); err != nil {
 		return "", err
+	}
+	if pi.Metadata["store_order_id"] != "" {
+		if s.storeIntent == nil {
+			return "", nil
+		}
+		return "", s.storeIntent(tx, &pi)
 	}
 	return applyIntent(tx, &pi)
 }

@@ -14,11 +14,13 @@ const (
 	RoleCustomer Role = "customer"
 	RoleProvider Role = "provider"
 	RoleAdmin    Role = "admin"
+	// RoleSponsor manages one store seller's products and sales (SellerMember).
+	RoleSponsor Role = "sponsor"
 )
 
 func (r Role) Valid() bool {
 	switch r {
-	case RoleCustomer, RoleProvider, RoleAdmin:
+	case RoleCustomer, RoleProvider, RoleAdmin, RoleSponsor:
 		return true
 	default:
 		return false

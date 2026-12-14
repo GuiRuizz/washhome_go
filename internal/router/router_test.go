@@ -16,11 +16,20 @@ import (
 	"github.com/washhome/api/internal/database"
 	"github.com/washhome/api/internal/router"
 	"github.com/washhome/api/internal/storage"
+	"gorm.io/gorm"
 )
 
 // newTestServer boots the full API against a throwaway SQLite database with the
 // catalog and demo accounts seeded.
 func newTestServer(t *testing.T) (http.Handler, *config.Config) {
+	t.Helper()
+	h, cfg, _ := newTestEnv(t)
+	return h, cfg
+}
+
+// newTestEnv also returns the database, for tests that need to set up state
+// the API can't reach on its own (a Stripe payment without Stripe).
+func newTestEnv(t *testing.T) (http.Handler, *config.Config, *gorm.DB) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 
@@ -54,7 +63,7 @@ func newTestServer(t *testing.T) (http.Handler, *config.Config) {
 	// refuses to delete files that are still open).
 	t.Cleanup(func() { _ = sqlDB.Close() })
 
-	return router.New(db, cfg, storage.NewLocal(cfg.UploadDir)), cfg
+	return router.New(db, cfg, storage.NewLocal(cfg.UploadDir)), cfg, db
 }
 
 func do(t *testing.T, h http.Handler, method, path, token string, body any, wantStatus int) map[string]any {

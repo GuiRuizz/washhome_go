@@ -145,6 +145,9 @@ idempotent and inserts:
   - Customer: `demo@washhome.com` / `123456` (with a seeded vehicle and address)
   - Provider: `provider@washhome.com` / `123456`
   - Admin: `admin@washhome.com` / `123456`
+  - Sponsor: `sponsor@washhome.com` / `123456` (seller "AutoBrilho Distribuidora", 12% commission)
+- **Store** – 7 categories with subcategories and 21 products: 16 from Wash Home
+  and 5 from the demo sponsor (published, pending review and draft)
 
 To start fresh with SQLite, stop the server and delete `washhome.db` (plus the
 `-shm`/`-wal` files). Disable seeding with `SEED_DATABASE=false`.
@@ -385,13 +388,76 @@ Auth routes are rate limited per IP (60 requests/minute).
 | POST   | `/api/v1/admin/disputes/:id/approve` | admin | `{ "note"? }`: completes the order and releases the Washer's payment. |
 | POST   | `/api/v1/admin/disputes/:id/reject` | admin | `{ "note" }` (required): the order stays in `washing`. |
 
+### Store (marketplace)
+
+Customers and Washers buy from the same catalog. Products belong to a
+**seller**: Wash Home itself (`seller-washhome`) or a **sponsor** with its own
+panel. Prices are in cents only (`priceCents`, `totalCents`, …). Product photos
+are served by the API at `media/products/:product/:file`.
+
+Public catalog (no login):
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| GET | `/api/v1/store/categories` | Active categories as a two-level tree. |
+| GET | `/api/v1/store/featured` | Up to 8 featured products. |
+| GET | `/api/v1/store/products` | Paginated search. Query: `q` (name, summary, description, SKU, brand), `category` (slug or id, includes subcategories), `brand` (comma-separated), `minPrice`/`maxPrice` (cents), `inStock`, `sort` (`price_asc`, `price_desc`, `best_selling`, `newest`; default ranks sponsored, then featured), `page`, `pageSize` (max 60). |
+| GET | `/api/v1/store/products/facets` | Brands with counts and the price range for the same filters. |
+| GET | `/api/v1/store/products/:slug` | `{ product, related }`; accepts the slug or the id. |
+| GET | `/api/v1/media/products/:product/:file` | Product photo. |
+
+Buyers (`customer`, `provider`):
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| GET | `/api/v1/store/cart` | Cart with line totals and a `problem` per line that cannot be bought. |
+| PUT | `/api/v1/store/cart/items/:productId` | `{ quantity }`; `0` removes the line. |
+| DELETE | `/api/v1/store/cart` | Empties the cart. |
+| POST | `/api/v1/store/checkout` | `{ addressId, paymentMethod: pix \| creditCard }`. Reserves stock, splits the order per seller, empties the cart and returns `{ order, clientSecret?, publishableKey? }`. |
+| GET | `/api/v1/store/orders` | The buyer's orders (paginated). |
+| GET | `/api/v1/store/orders/:id` | One order with each seller's delivery; syncs the payment with Stripe. |
+| POST | `/api/v1/store/orders/:id/pay` | `{ paymentMethod }`: reuses or creates the PaymentIntent. |
+| POST | `/api/v1/store/orders/:id/cancel` | Unpaid orders only; stock goes back. |
+
+Store panel, served twice with the same handlers: under `/api/v1/admin/store`
+for admins (every seller) and under `/api/v1/sponsor` for sponsors (their own
+seller only; other sellers' records answer 404):
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| GET, POST | `…/products` | List (query as the catalog plus `status`, and `sellerId` for admins) and create. New products are drafts. |
+| GET, PATCH, DELETE | `…/products/:id` | Read, update and soft-delete. `featured`, `sponsored` and `sellerId` are admin-only fields. |
+| POST | `…/products/:id/status` | `{ status }`. A sponsor sends a product to `pending_review`; it can publish on its own only after an admin approved it once. |
+| POST | `…/products/:id/images` | Multipart `images` (JPG, PNG or WebP, 5 MB each, 12 per product). |
+| DELETE | `…/products/:id/images/:index` | Removes one photo. |
+| PUT | `…/products/:id/images/order` | `{ order: [2, 0, 1] }`; the first photo is the cover. |
+| GET | `…/products/:id/history` | Change log with author. |
+| GET | `…/deliveries` | The seller's part of paid orders. Query: `status`. |
+| GET | `…/deliveries/:id` | One delivery with buyer and address. |
+| POST | `…/deliveries/:id/status` | `{ status: processing \| shipped \| delivered, trackingCode? }`, forward only. `cancelled` is admin-only and refunds that part. |
+| GET | `…/stats` | Sales, commission, net amount, catalog counts, daily series and top products. Query: `days` (1–365, default 30). |
+
+Admin only (`/api/v1/admin/store`): `GET/POST /categories`,
+`PATCH/DELETE /categories/:id`; `GET/POST /sellers` (creating a sponsor also
+creates its login), `PATCH /sellers/:id` (commission, plan, suspension);
+`GET /orders` (query `status`, `q`), `GET /orders/:id`, `POST /orders/:id/cancel`
+(refunds paid orders when nothing was shipped). Sponsor only: `GET /api/v1/sponsor/me`.
+
+Notes:
+
+- Shipping is free (`shippingCents` is 0); the field is there for a future
+  freight integration.
+- Unpaid orders keep their stock reserved until the buyer or an admin cancels
+  them; there is no automatic expiry yet.
+- A suspended sponsor loses panel access and its products leave the catalog.
+
 ---
 
 ## Domain model
 
 ### Roles
 
-`customer`, `provider`, `admin`.
+`customer`, `provider`, `admin`, `sponsor` (store partner; created by an admin).
 
 ### Order status
 

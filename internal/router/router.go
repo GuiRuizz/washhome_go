@@ -34,6 +34,7 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	h := handlers.New(db, cfg, authService, catalog, vehicles, addresses, orders, payments, providers, admin)
 	h.SetCompletion(services.NewCompletionService(db, orders, store))
 	h.SetMedia(services.NewMediaService(db, store))
+	h.SetStore(services.NewStoreService(db, store, payments))
 
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery(), middleware.RequestID(), middleware.CORS(cfg.CORSOrigins))
@@ -52,6 +53,14 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	api.POST("/catalog/coupons/validate", h.ValidateCoupon)
 	api.GET("/providers", h.ListProviders)
 	api.GET("/media/avatars/:user/:file", h.Avatar)
+	api.GET("/media/products/:product/:file", h.ProductImage)
+
+	// ---- Store (public catalog) ----
+	api.GET("/store/categories", h.StoreCategories)
+	api.GET("/store/featured", h.StoreFeatured)
+	api.GET("/store/products", h.StoreProducts)
+	api.GET("/store/products/facets", h.StoreFacets)
+	api.GET("/store/products/:slug", h.StoreProduct)
 	api.GET("/providers/:id", h.GetProvider)
 
 	authGroup := api.Group("/auth")
@@ -127,6 +136,57 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	adminGroup := protected.Group("/admin")
 	adminGroup.Use(middleware.RequireRole(models.RoleAdmin))
 	adminGroup.GET("/stats", h.AdminStats)
+
+	// ---- Store: buyers (customers and Washers) ----
+	buyers := protected.Group("/store")
+	buyers.Use(middleware.RequireRole(models.RoleCustomer, models.RoleProvider))
+	buyers.GET("/cart", h.StoreCart)
+	buyers.PUT("/cart/items/:productId", h.SetStoreCartItem)
+	buyers.DELETE("/cart", h.ClearStoreCart)
+	buyers.POST("/checkout", h.StoreCheckout)
+	buyers.GET("/orders", h.MyStoreOrders)
+	buyers.GET("/orders/:id", h.MyStoreOrder)
+	buyers.POST("/orders/:id/pay", h.PayStoreOrder)
+	buyers.POST("/orders/:id/cancel", h.CancelMyStoreOrder)
+
+	// ---- Store panels: same handlers, scoped to everything (admin) or to
+	// the sponsor's own seller (StorePanel). ----
+	storePanel := func(g *gin.RouterGroup) {
+		g.Use(h.StorePanel)
+		g.GET("/products", h.PanelProducts)
+		g.POST("/products", h.PanelCreateProduct)
+		g.GET("/products/:id", h.PanelProduct)
+		g.PATCH("/products/:id", h.PanelUpdateProduct)
+		g.DELETE("/products/:id", h.PanelDeleteProduct)
+		g.POST("/products/:id/status", h.PanelProductStatus)
+		g.POST("/products/:id/images", h.PanelAddProductImages)
+		g.DELETE("/products/:id/images/:index", h.PanelDeleteProductImage)
+		g.PUT("/products/:id/images/order", h.PanelReorderProductImages)
+		g.GET("/products/:id/history", h.PanelProductHistory)
+		g.GET("/deliveries", h.PanelDeliveries)
+		g.GET("/deliveries/:id", h.PanelDelivery)
+		g.POST("/deliveries/:id/status", h.PanelUpdateDelivery)
+		g.GET("/stats", h.PanelStats)
+	}
+
+	adminStore := protected.Group("/admin/store")
+	adminStore.Use(middleware.RequireRole(models.RoleAdmin))
+	storePanel(adminStore)
+	adminStore.GET("/categories", h.AdminStoreCategories)
+	adminStore.POST("/categories", h.AdminSaveCategory)
+	adminStore.PATCH("/categories/:id", h.AdminSaveCategory)
+	adminStore.DELETE("/categories/:id", h.AdminDeleteCategory)
+	adminStore.GET("/sellers", h.AdminSellers)
+	adminStore.POST("/sellers", h.AdminCreateSponsor)
+	adminStore.PATCH("/sellers/:id", h.AdminUpdateSeller)
+	adminStore.GET("/orders", h.AdminStoreOrders)
+	adminStore.GET("/orders/:id", h.AdminStoreOrder)
+	adminStore.POST("/orders/:id/cancel", h.AdminCancelStoreOrder)
+
+	sponsor := protected.Group("/sponsor")
+	sponsor.Use(middleware.RequireRole(models.RoleSponsor))
+	sponsor.GET("/me", h.SponsorMe)
+	storePanel(sponsor)
 	adminGroup.GET("/disputes", h.AdminListDisputes)
 	adminGroup.POST("/disputes/:id/approve", h.AdminApproveDispute)
 	adminGroup.POST("/disputes/:id/reject", h.AdminRejectDispute)
