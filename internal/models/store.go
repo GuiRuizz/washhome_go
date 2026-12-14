@@ -128,12 +128,12 @@ type Product struct {
 	Specs     []ProductSpec `gorm:"serializer:json" json:"specs"`
 	// Images are file names under products/<id>/ in the store; the first one
 	// is the cover.
-	Images      []string   `gorm:"serializer:json" json:"images"`
-	SoldCount   int        `gorm:"not null;default:0;index" json:"soldCount"`
-	ApprovedAt  *time.Time `json:"approvedAt"`
-	PublishedAt *time.Time `gorm:"index" json:"publishedAt"`
-	CreatedAt   time.Time  `gorm:"index" json:"createdAt"`
-	UpdatedAt   time.Time  `json:"updatedAt"`
+	Images      []string       `gorm:"serializer:json" json:"images"`
+	SoldCount   int            `gorm:"not null;default:0;index" json:"soldCount"`
+	ApprovedAt  *time.Time     `json:"approvedAt"`
+	PublishedAt *time.Time     `gorm:"index" json:"publishedAt"`
+	CreatedAt   time.Time      `gorm:"index" json:"createdAt"`
+	UpdatedAt   time.Time      `json:"updatedAt"`
 	DeletedAt   gorm.DeletedAt `gorm:"index" json:"-"`
 
 	Seller   *Seller          `gorm:"foreignKey:SellerID" json:"seller,omitempty"`
@@ -200,10 +200,12 @@ type ShippingAddress struct {
 }
 
 type StoreOrder struct {
-	ID            string           `gorm:"type:varchar(24);primaryKey" json:"id"`
-	BuyerID       string           `gorm:"type:char(36);not null;index" json:"buyerId"`
-	Status        StoreOrderStatus `gorm:"size:24;not null;index" json:"status"`
-	SubtotalCents int64            `gorm:"not null" json:"subtotalCents"`
+	ID      string `gorm:"type:varchar(24);primaryKey" json:"id"`
+	BuyerID string `gorm:"type:char(36);not null;index" json:"buyerId"`
+	// IdempotencyKey is the client's Idempotency-Key: a retried checkout returns this order.
+	IdempotencyKey *string          `gorm:"size:64;uniqueIndex" json:"-"`
+	Status         StoreOrderStatus `gorm:"size:24;not null;index" json:"status"`
+	SubtotalCents  int64            `gorm:"not null" json:"subtotalCents"`
 	// ShippingCents is 0 until a shipping integration quotes it.
 	ShippingCents         int64           `gorm:"not null;default:0" json:"shippingCents"`
 	TotalCents            int64           `gorm:"not null" json:"totalCents"`

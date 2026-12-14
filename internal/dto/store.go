@@ -191,6 +191,8 @@ type SetCartItemRequest struct {
 type CheckoutRequest struct {
 	AddressID     string               `json:"addressId" binding:"required"`
 	PaymentMethod models.PaymentMethod `json:"paymentMethod" binding:"required,oneof=pix creditCard"`
+	// From the Idempotency-Key header.
+	IdempotencyKey string `json:"-"`
 }
 
 type StorePaymentRequest struct {

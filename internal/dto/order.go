@@ -15,6 +15,8 @@ type CreateOrderRequest struct {
 	PaymentMethod models.PaymentMethod `json:"paymentMethod" binding:"required,oneof=pix creditCard cash"`
 	CouponCode    string               `json:"couponCode" binding:"omitempty,max=40"`
 	Notes         string               `json:"notes" binding:"omitempty,max=500"`
+	// From the Idempotency-Key header.
+	IdempotencyKey string `json:"-"`
 }
 
 type OrderAddOn struct {

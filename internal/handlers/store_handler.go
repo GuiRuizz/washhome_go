@@ -189,6 +189,10 @@ func (h *Handler) StoreCheckout(c *gin.Context) {
 	if !bindJSON(c, &req) {
 		return
 	}
+	var ok bool
+	if req.IdempotencyKey, ok = idempotencyKey(c); !ok {
+		return
+	}
 	out, err := h.store.Checkout(c.Request.Context(), middleware.CurrentUserID(c), req)
 	if err != nil {
 		httpx.RespondError(c, err)

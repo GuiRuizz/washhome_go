@@ -7,6 +7,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/washhome/api/internal/database"
 	"github.com/washhome/api/internal/router"
 	"github.com/washhome/api/internal/storage"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
@@ -49,6 +51,22 @@ func newTestEnv(t *testing.T) (http.Handler, *config.Config, *gorm.DB) {
 		LogLevel:           "error",
 		SeedDatabase:       true,
 		UploadDir:          t.TempDir(),
+	}
+
+	// TEST_POSTGRES_URL runs the test on Postgres (row locks only exist there).
+	// It wipes that database's public schema: point it at a throwaway database.
+	if url := os.Getenv("TEST_POSTGRES_URL"); url != "" {
+		cfg.DBDriver, cfg.DatabaseURL = "postgres", url
+		wipe, err := gorm.Open(postgres.Open(url), &gorm.Config{})
+		if err != nil {
+			t.Fatalf("open postgres: %v", err)
+		}
+		if err := wipe.Exec("DROP SCHEMA public CASCADE; CREATE SCHEMA public").Error; err != nil {
+			t.Fatalf("reset postgres schema: %v", err)
+		}
+		if sqlDB, err := wipe.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
 	}
 
 	db, err := database.Open(cfg)

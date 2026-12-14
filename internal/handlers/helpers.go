@@ -3,6 +3,7 @@ package handlers
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/go-playground/validator/v10"
@@ -17,6 +18,17 @@ func bindJSON(c *gin.Context, target interface{}) bool {
 		return false
 	}
 	return true
+}
+
+// idempotencyKey reads the optional Idempotency-Key header (a client-made id,
+// e.g. a UUID, sent again on retries). It answers 422 itself when invalid.
+func idempotencyKey(c *gin.Context) (string, bool) {
+	key := strings.TrimSpace(c.GetHeader("Idempotency-Key"))
+	if len(key) > 64 {
+		httpx.RespondError(c, httpx.ValidationError("Idempotency-Key deve ter até 64 caracteres"))
+		return "", false
+	}
+	return key, true
 }
 
 func validationMessage(err error) string {

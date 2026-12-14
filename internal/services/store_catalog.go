@@ -355,7 +355,9 @@ func (s *StoreService) Facets(ctx context.Context, f ProductQuery) (*dto.Product
 		Group("products.brand").Scan(&out.Brands).Error; err != nil {
 		return nil, httpx.Internal(err)
 	}
-	sort.Slice(out.Brands, func(i, j int) bool { return strings.ToLower(out.Brands[i].Brand) < strings.ToLower(out.Brands[j].Brand) })
+	sort.Slice(out.Brands, func(i, j int) bool {
+		return strings.ToLower(out.Brands[i].Brand) < strings.ToLower(out.Brands[j].Brand)
+	})
 	pq, err := s.applyFilters(ctx, s.publicProducts(ctx), f, false, true)
 	if err != nil {
 		return nil, err

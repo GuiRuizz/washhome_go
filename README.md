@@ -91,6 +91,15 @@ docker compose up -d minio
 STORAGE_TEST_S3_ENDPOINT=http://localhost:9000 go test ./internal/storage/
 ```
 
+Row locks (`SELECT ... FOR UPDATE`) only exist on Postgres. To run the router
+tests there, point `TEST_POSTGRES_URL` at a **throwaway** database (each test
+drops and recreates its `public` schema) and run the packages one at a time:
+
+```bash
+docker exec washhome-postgres psql -U washhome -d postgres -c "CREATE DATABASE washhome_test"
+TEST_POSTGRES_URL="postgres://washhome:washhome@localhost:5440/washhome_test?sslmode=disable" go test -p 1 ./internal/router/
+```
+
 ---
 
 ## Configuration
@@ -265,6 +274,22 @@ max `100`).
 
 Common codes: `bad_request`, `validation_error`, `unauthorized`, `forbidden`,
 `not_found`, `conflict`, `rate_limited`, `stripe_error`, `internal_error`.
+
+### Concurrency and idempotency
+
+- `POST /orders` and `POST /store/checkout` accept an `Idempotency-Key` header
+  (up to 64 characters, e.g. a UUID made once per form). Sending the same key
+  again, even at the same moment, returns the order created first instead of a
+  new one. The web app sends one; the header is optional.
+- Status changes are compare-and-set updates on the status that was read
+  (optimistic locking): two Washers accepting the same wash, a completion racing
+  a cancellation, or a double tap apply once, and the other request gets `409`.
+- Cancelling a store order and updating its deliveries lock the order row
+  (pessimistic locking), so stock goes back and the refund happens once.
+- Checkout claims the cart rows and reserves stock with `stock >= quantity`
+  inside one transaction: two checkouts of the same cart make one order.
+- Stripe calls that move money (payment intents, refunds, Washer transfers) send
+  an idempotency key, so retries never charge, refund or pay twice.
 
 ### Money and timestamps
 
