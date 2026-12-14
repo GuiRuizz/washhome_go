@@ -17,5 +17,28 @@ services:
       timeout: 3s
       retries: 10
 
+  # S3-compatible storage for uploaded photos. Console: http://localhost:9001
+  # MinIO no longer publishes images to Docker Hub; Chainguard builds it from
+  # source and keeps :latest updated.
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    container_name: washhome-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-washhome}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-washhome-dev-secret}
+    ports:
+      - "${MINIO_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - washhome-miniodata:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
 volumes:
   washhome-pgdata:
+  washhome-miniodata:

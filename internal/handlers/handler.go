@@ -20,9 +20,12 @@ type Handler struct {
 	admin    *services.AdminService
 	// completion is set with SetCompletion (kept out of New's long signature).
 	completion *services.CompletionService
+	media      *services.MediaService
 }
 
 func (h *Handler) SetCompletion(c *services.CompletionService) { h.completion = c }
+
+func (h *Handler) SetMedia(m *services.MediaService) { h.media = m }
 
 func New(
 	db *gorm.DB,

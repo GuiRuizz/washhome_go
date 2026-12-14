@@ -13,6 +13,7 @@ import (
 	"github.com/washhome/api/internal/config"
 	"github.com/washhome/api/internal/database"
 	"github.com/washhome/api/internal/router"
+	"github.com/washhome/api/internal/storage"
 )
 
 func main() {
@@ -37,7 +38,14 @@ func main() {
 		slog.Warn("Google login is not configured; set GOOGLE_CLIENT_IDS to enable it")
 	}
 
-	engine := router.New(db, cfg)
+	store, err := storage.New(context.Background(), cfg)
+	if err != nil {
+		slog.Error("failed to open file storage", "error", err)
+		os.Exit(1)
+	}
+	slog.Info("file storage ready", "backend", store.Name())
+
+	engine := router.New(db, cfg, store)
 	server := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           engine,

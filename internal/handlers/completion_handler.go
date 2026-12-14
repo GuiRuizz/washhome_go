@@ -93,14 +93,12 @@ func (h *Handler) DisputePhoto(c *gin.Context) {
 		httpx.RespondError(c, httpx.NotFound("foto não encontrada"))
 		return
 	}
-	path, err := h.completion.PhotoPath(c.Request.Context(), middleware.CurrentUserID(c), middleware.CurrentRole(c), c.Param("id"), index)
+	obj, err := h.completion.Photo(c.Request.Context(), middleware.CurrentUserID(c), middleware.CurrentRole(c), c.Param("id"), index)
 	if err != nil {
 		httpx.RespondError(c, err)
 		return
 	}
-	c.Header("Cache-Control", "private, max-age=3600")
-	c.Header("X-Content-Type-Options", "nosniff")
-	c.File(path)
+	serveObject(c, obj, "private, max-age=3600")
 }
 
 func (h *Handler) AdminListDisputes(c *gin.Context) {

@@ -84,6 +84,13 @@ health checks, catalog, auth lifecycle (register/refresh/reset/logout), vehicle
 and address CRUD, the complete booking flow (pricing, accept, status
 progression, cash settlement, review) and provider earnings.
 
+The storage tests run against the local disk. To also run them against MinIO:
+
+```bash
+docker compose up -d minio
+STORAGE_TEST_S3_ENDPOINT=http://localhost:9000 go test ./internal/storage/
+```
+
 ---
 
 ## Configuration
@@ -108,7 +115,11 @@ automatically without overriding variables already present in the process.
 | `STRIPE_PUBLISHABLE_KEY`    | _(empty)_                                 | Returned by `GET /api/v1/config`. |
 | `STRIPE_WEBHOOK_SECRET`     | _(empty)_                                 | Required to validate webhooks. |
 | `STRIPE_CURRENCY`           | `brl`                                     | Stripe currency code. |
-| `UPLOAD_DIR`                | `uploads`                                 | Where completion dispute photos are stored. |
+| `UPLOAD_DIR`                | `uploads`                                 | Where photos are stored when `S3_ENDPOINT` is empty. |
+| `S3_ENDPOINT`               | —                                         | S3-compatible server URL, such as `http://localhost:9000` (MinIO) or `https://<account>.r2.cloudflarestorage.com`. Empty keeps photos on disk. |
+| `S3_ACCESS_KEY` / `S3_SECRET_KEY` | —                                   | Bucket credentials; required with `S3_ENDPOINT`. |
+| `S3_BUCKET`                 | `washhome`                                | Created on startup when missing. |
+| `S3_REGION`                 | `us-east-1`                               | Use `auto` for Cloudflare R2. |
 | `PLATFORM_FEE_PERCENT`      | `15`                                      | Percentage kept by Wash Home per settled order. |
 | `STRIPE_CONNECT_REFRESH_URL`| `FRONTEND_URL/provider/stripe/refresh`    | Stripe Connect onboarding refresh URL. |
 | `STRIPE_CONNECT_RETURN_URL` | `FRONTEND_URL/provider/stripe/return`     | Stripe Connect onboarding return URL. |
@@ -159,6 +170,34 @@ go run ./cmd/api
 ```
 
 MySQL is not supported.
+
+## Photo storage
+
+Profile and completion-dispute photos go to an S3-compatible bucket when
+`S3_ENDPOINT` is set, and to `UPLOAD_DIR` otherwise. The same code works with
+MinIO, Cloudflare R2, Backblaze B2 and AWS S3; only the variables change.
+
+For local development, `docker-compose.yml` runs MinIO (API on port 9000,
+console on http://localhost:9001, user `washhome`, password
+`washhome-dev-secret`). MinIO no longer publishes images to Docker Hub, so the
+compose file uses Chainguard's build (`cgr.dev/chainguard/minio`).
+
+```bash
+docker compose up -d minio
+export S3_ENDPOINT=http://localhost:9000 S3_ACCESS_KEY=washhome S3_SECRET_KEY=washhome-dev-secret
+go run ./cmd/api   # logs: "file storage ready" backend="s3 bucket washhome"
+```
+
+The API fails to start if the bucket can't be reached. Photos are always served
+through the API, never straight from the bucket:
+
+- Profile photos are public at `GET /api/v1/media/avatars/...`. Each upload
+  gets a new name, so responses are cached forever.
+- Dispute photos need the Washer who sent them or an admin.
+
+Photo URLs that start with `media/` are paths on this API, so clients resolve
+them against the API base URL. Other URLs, like the Google account picture, are
+absolute.
 
 ---
 
@@ -276,7 +315,10 @@ Auth routes are rate limited per IP (60 requests/minute).
 | Method | Path                               | Auth | Description |
 | ------ | ---------------------------------- | ---- | ----------- |
 | GET    | `/api/v1/users/me`                 | auth | Current user (includes provider profile when present). |
-| PATCH  | `/api/v1/users/me`                 | auth | Update name, phone or photo. |
+| PATCH  | `/api/v1/users/me`                 | auth | Update name or phone. `photoUrl` still accepts an external URL. |
+| PUT    | `/api/v1/users/me/photo`           | auth | Multipart `photo` (JPG/PNG/WebP up to 5 MB): replaces the profile photo and deletes the previous upload. |
+| DELETE | `/api/v1/users/me/photo`           | auth | Removes the profile photo. |
+| GET    | `/api/v1/media/avatars/:user/:file` | public | A profile photo. |
 | POST   | `/api/v1/users/me/become-provider` | auth | Upgrade to provider and create/update the provider profile. |
 
 ### Vehicles (customer data)

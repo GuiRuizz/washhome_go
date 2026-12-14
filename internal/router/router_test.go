@@ -15,6 +15,7 @@ import (
 	"github.com/washhome/api/internal/config"
 	"github.com/washhome/api/internal/database"
 	"github.com/washhome/api/internal/router"
+	"github.com/washhome/api/internal/storage"
 )
 
 // newTestServer boots the full API against a throwaway SQLite database with the
@@ -53,7 +54,7 @@ func newTestServer(t *testing.T) (http.Handler, *config.Config) {
 	// refuses to delete files that are still open).
 	t.Cleanup(func() { _ = sqlDB.Close() })
 
-	return router.New(db, cfg), cfg
+	return router.New(db, cfg, storage.NewLocal(cfg.UploadDir)), cfg
 }
 
 func do(t *testing.T, h http.Handler, method, path, token string, body any, wantStatus int) map[string]any {
@@ -546,5 +547,79 @@ func TestCompletionLockAndSupportDispute(t *testing.T) {
 	order := dataObject(t, do(t, handler, http.MethodGet, "/api/v1/orders/"+orderID, providerToken, nil, http.StatusOK))
 	if order["status"] != "completed" || order["completionDispute"].(map[string]any)["status"] != "approved" {
 		t.Fatalf("expected approved completion, got status=%#v dispute=%#v", order["status"], order["completionDispute"])
+	}
+}
+
+func putPhoto(t *testing.T, h http.Handler, token string, photo []byte, wantStatus int) map[string]any {
+	t.Helper()
+	var body bytes.Buffer
+	w := multipart.NewWriter(&body)
+	part, _ := w.CreateFormFile("photo", "eu.png")
+	_, _ = part.Write(photo)
+	_ = w.Close()
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/users/me/photo", &body)
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != wantStatus {
+		t.Fatalf("photo upload: status %d, want %d; body=%s", rec.Code, wantStatus, rec.Body.String())
+	}
+	var out map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	return out
+}
+
+func getMedia(h http.Handler, photoURL string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/"+photoURL, nil))
+	return rec
+}
+
+func TestProfilePhotoUpload(t *testing.T) {
+	handler, _ := newTestServer(t)
+	token := accessToken(t, login(t, handler, "demo@washhome.com", "123456"))
+	userID := dataObject(t, do(t, handler, http.MethodGet, "/api/v1/users/me", token, nil, http.StatusOK))["id"].(string)
+
+	first := dataObject(t, putPhoto(t, handler, token, tinyPNG, http.StatusOK))["photoUrl"].(string)
+	if want := "media/avatars/" + userID + "/"; len(first) <= len(want) || first[:len(want)] != want {
+		t.Fatalf("photoUrl = %q, want prefix %q", first, want)
+	}
+	rec := getMedia(handler, first) // public: no token
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" || !bytes.Equal(rec.Body.Bytes(), tinyPNG) {
+		t.Fatalf("GET photo: status %d, type %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+
+	// A new upload gets a new name and removes the previous file.
+	second := dataObject(t, putPhoto(t, handler, token, tinyPNG, http.StatusOK))["photoUrl"].(string)
+	if second == first {
+		t.Fatal("second upload reused the photo URL")
+	}
+	if rec := getMedia(handler, first); rec.Code != http.StatusNotFound {
+		t.Fatalf("old photo: status %d, want 404", rec.Code)
+	}
+
+	// Only real images are accepted, whatever the file name says.
+	putPhoto(t, handler, token, []byte("not an image at all"), http.StatusUnprocessableEntity)
+
+	// Dispute photos are never reachable through the public media route.
+	if rec := getMedia(handler, "media/avatars/..%2Fdisputes/x.png"); rec.Code == http.StatusOK {
+		t.Fatal("public media route served a file outside avatars")
+	}
+
+	req := httptest.NewRequest(http.MethodDelete, "/api/v1/users/me/photo", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	del := httptest.NewRecorder()
+	handler.ServeHTTP(del, req)
+	if del.Code != http.StatusOK {
+		t.Fatalf("delete photo: status %d", del.Code)
+	}
+	var out map[string]any
+	_ = json.Unmarshal(del.Body.Bytes(), &out)
+	if url, _ := dataObject(t, out)["photoUrl"].(string); url != "" {
+		t.Fatalf("photoUrl after delete = %q", url)
+	}
+	if rec := getMedia(handler, second); rec.Code != http.StatusNotFound {
+		t.Fatalf("deleted photo: status %d, want 404", rec.Code)
 	}
 }
