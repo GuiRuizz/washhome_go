@@ -40,7 +40,8 @@ type ForgotPasswordRequest struct {
 }
 
 type ResetPasswordRequest struct {
-	Token       string `json:"token" binding:"required"`
+	Email       string `json:"email" binding:"required,email"`
+	Code        string `json:"code" binding:"required,len=6,numeric"`
 	NewPassword string `json:"newPassword" binding:"required,min=6,max=72"`
 }
 
@@ -68,9 +69,9 @@ type UpdateProviderRequest struct {
 
 type ForgotPasswordResponse struct {
 	Message string `json:"message"`
-	// ResetToken is only returned outside production to make local testing
-	// possible without an e-mail provider configured.
-	ResetToken string `json:"resetToken,omitempty"`
+	// ResetCode is only returned outside production and without an e-mail
+	// provider, to make local testing possible.
+	ResetCode string `json:"resetCode,omitempty"`
 }
 
 type RefreshTokenPair struct {

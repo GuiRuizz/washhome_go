@@ -77,16 +77,16 @@ func (h *Handler) ForgotPassword(c *gin.Context) {
 	if !bindJSON(c, &req) {
 		return
 	}
-	token, err := h.auth.ForgotPassword(c.Request.Context(), req.Email)
+	code, err := h.auth.ForgotPassword(c.Request.Context(), req.Email)
 	if err != nil {
 		httpx.RespondError(c, err)
 		return
 	}
 	response := dto.ForgotPasswordResponse{
-		Message: "se este e-mail estiver cadastrado, você receberá as instruções de recuperação",
+		Message: "se este e-mail estiver cadastrado, você receberá um código para redefinir a senha",
 	}
-	if !h.cfg.IsProduction() {
-		response.ResetToken = token
+	if !h.cfg.IsProduction() && !h.cfg.EmailEnabled() {
+		response.ResetCode = code
 	}
 	httpx.OK(c, response)
 }
@@ -96,7 +96,7 @@ func (h *Handler) ResetPassword(c *gin.Context) {
 	if !bindJSON(c, &req) {
 		return
 	}
-	if err := h.auth.ResetPassword(c.Request.Context(), req.Token, req.NewPassword); err != nil {
+	if err := h.auth.ResetPassword(c.Request.Context(), req.Email, req.Code, req.NewPassword); err != nil {
 		httpx.RespondError(c, err)
 		return
 	}

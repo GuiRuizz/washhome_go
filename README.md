@@ -120,7 +120,9 @@ automatically without overriding variables already present in the process.
 | `JWT_SECRET`                | dev fallback                              | **Required in production**, minimum 32 characters. |
 | `JWT_ACCESS_TTL`            | `30m`                                     | Access token lifetime. |
 | `JWT_REFRESH_TTL`           | `720h`                                    | Refresh token lifetime. |
-| `PASSWORD_RESET_TTL`        | `1h`                                       | Password reset token lifetime. |
+| `PASSWORD_RESET_TTL`        | `15m`                                     | Password recovery code lifetime. |
+| `RESEND_API_KEY`            | _(empty)_                                 | Enables e-mails when set. |
+| `EMAIL_FROM`                | _(empty)_                                 | Sender, such as `Wash Home <no-reply@example.com>`. Required with `RESEND_API_KEY`. |
 | `GOOGLE_CLIENT_IDS`         | _(empty)_                                 | Comma-separated allowed Google OAuth client IDs. |
 | `STRIPE_SECRET_KEY`         | _(empty)_                                 | Enables Stripe when set. |
 | `STRIPE_PUBLISHABLE_KEY`    | _(empty)_                                 | Returned by `GET /api/v1/config`. |
@@ -208,6 +210,7 @@ Railway builds the `Dockerfile` on its own. The image runs with
    | `S3_ENDPOINT` | `https://<account>.r2.cloudflarestorage.com` |
    | `S3_ACCESS_KEY` / `S3_SECRET_KEY` / `S3_BUCKET` | from R2 |
    | `S3_REGION` | `auto` |
+   | `RESEND_API_KEY` / `EMAIL_FROM` | see [Password recovery](#password-recovery) |
    | `STRIPE_*`, `GOOGLE_CLIENT_IDS` | see [Configuration](#configuration) |
 
 4. In the service settings, set the health check path to `/readyz`, keep **one
@@ -260,10 +263,25 @@ absolute.
    refresh token. The old refresh token is revoked and a new pair is issued.
 4. `POST /api/v1/auth/logout` revokes the supplied refresh token.
 
-Refresh and reset tokens are stored only as SHA-256 hashes. Password reset uses
-a single-use token; in non-production environments
-`POST /api/v1/auth/forgot-password` returns the raw `resetToken` to simplify
-local testing.
+Refresh tokens are stored only as SHA-256 hashes.
+
+### Password recovery
+
+`POST /api/v1/auth/forgot-password` e-mails a 6-digit code, and
+`POST /api/v1/auth/reset-password` takes `email`, `code` and `newPassword`. The
+answer to the first is the same whether or not the account exists.
+
+- A code lasts `PASSWORD_RESET_TTL`, works once and takes 5 guesses. Only the
+  latest one is valid, and only its HMAC is stored.
+- Each account can ask for one code a minute and 5 an hour.
+- Resetting the password ends every open session.
+
+E-mails go through [Resend](https://resend.com)'s HTTP API (Railway blocks SMTP
+on the Hobby plan). Verify your domain there, then set `RESEND_API_KEY` and
+`EMAIL_FROM`. The template and logo live in `internal/mailer/assets`.
+
+Without a key no e-mail is sent. Outside production the response then carries
+the code in `resetCode`, so the flow can be tested locally.
 
 ### Google Sign-In
 
@@ -370,8 +388,8 @@ Roles: **public**, **auth** (any logged-in user), **customer**, **provider**.
 | POST   | `/api/v1/auth/google`         | public | Google ID token login. |
 | POST   | `/api/v1/auth/refresh`        | public | Rotate refresh token. |
 | POST   | `/api/v1/auth/logout`         | public | Revoke a refresh token. |
-| POST   | `/api/v1/auth/forgot-password`| public | Request a password reset. |
-| POST   | `/api/v1/auth/reset-password` | public | Reset the password with a token. |
+| POST   | `/api/v1/auth/forgot-password`| public | E-mail a password recovery code. |
+| POST   | `/api/v1/auth/reset-password` | public | Set a new password with the code. |
 
 Auth routes are rate limited per IP (60 requests/minute).
 
@@ -727,7 +745,5 @@ Events are idempotent: each Stripe event ID is persisted in
 
 - Rate limiting is in-memory and per process; use a shared store (e.g. Redis)
   for multi-instance deployments.
-- There is no e-mail provider wired in; password reset tokens are logged and
-  returned in non-production responses only.
 - Admin routes cover stats and completion disputes; there is no user management yet.
 - MySQL is intentionally unsupported.

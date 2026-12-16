@@ -237,16 +237,17 @@ func TestAuthLifecycle(t *testing.T) {
 		t.Fatalf("profile not updated: %#v", updated)
 	}
 
-	// Password reset (the raw token is returned outside production).
+	// Password reset (the code is returned outside production, without e-mail).
 	forgot := dataObject(t, do(t, handler, http.MethodPost, "/api/v1/auth/forgot-password", "", map[string]any{
 		"email": "novo@example.com",
 	}, http.StatusOK))
-	resetToken, _ := forgot["resetToken"].(string)
-	if resetToken == "" {
-		t.Fatalf("expected reset token outside production: %#v", forgot)
+	resetCode, _ := forgot["resetCode"].(string)
+	if resetCode == "" {
+		t.Fatalf("expected reset code outside production: %#v", forgot)
 	}
 	do(t, handler, http.MethodPost, "/api/v1/auth/reset-password", "", map[string]any{
-		"token":       resetToken,
+		"email":       "Novo@Example.com",
+		"code":        resetCode,
 		"newPassword": "newsecret123",
 	}, http.StatusOK)
 

@@ -2,11 +2,13 @@ package services
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"log/slog"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/washhome/api/internal/config"
 	"github.com/washhome/api/internal/dto"
 	"github.com/washhome/api/internal/httpx"
@@ -20,7 +22,21 @@ type AuthService struct {
 	db     *gorm.DB
 	cfg    *config.Config
 	tokens *security.TokenManager
+	mail   ResetCodeSender
 }
+
+// ResetCodeSender delivers password recovery codes (see mailer.Mailer).
+type ResetCodeSender interface {
+	SendResetCode(ctx context.Context, to, name, code string, ttl time.Duration) error
+}
+
+const (
+	// A new code can be requested once a minute, up to 5 times an hour, and
+	// each one takes 5 guesses: 25 tries an hour against a million codes.
+	resetCodeCooldown = time.Minute
+	resetCodesPerHour = 5
+	resetCodeAttempts = 5
+)
 
 type AuthResult struct {
 	User         models.User
@@ -29,8 +45,9 @@ type AuthResult struct {
 	ExpiresIn    int64
 }
 
-func NewAuthService(db *gorm.DB, cfg *config.Config, tokens *security.TokenManager) *AuthService {
-	return &AuthService{db: db, cfg: cfg, tokens: tokens}
+// NewAuthService builds the service. mail may be nil: codes are then not sent.
+func NewAuthService(db *gorm.DB, cfg *config.Config, tokens *security.TokenManager, mail ResetCodeSender) *AuthService {
+	return &AuthService{db: db, cfg: cfg, tokens: tokens, mail: mail}
 }
 
 func (s *AuthService) Register(ctx context.Context, req dto.RegisterRequest) (*AuthResult, error) {
@@ -227,11 +244,13 @@ func (s *AuthService) Logout(ctx context.Context, rawToken string) error {
 		Update("revoked_at", now).Error
 }
 
-// ForgotPassword always returns the same public response to avoid leaking which
-// e-mails exist. The raw token is only exposed in non-production environments.
+// ForgotPassword e-mails a recovery code. The caller must answer the same way
+// whatever happens here, to avoid leaking which e-mails exist. It returns the
+// code for local testing, or "" when none was created.
 func (s *AuthService) ForgotPassword(ctx context.Context, email string) (string, error) {
+	db := s.db.WithContext(ctx)
 	var user models.User
-	err := s.db.WithContext(ctx).Where("email = ?", normalizeEmail(email)).First(&user).Error
+	err := db.Where("email = ?", normalizeEmail(email)).First(&user).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return "", nil
 	}
@@ -239,51 +258,102 @@ func (s *AuthService) ForgotPassword(ctx context.Context, email string) (string,
 		return "", httpx.Internal(err)
 	}
 
-	raw, hash, err := security.NewRandomToken()
+	now := time.Now()
+	var recent []models.PasswordResetToken
+	if err := db.Where("user_id = ? AND created_at > ?", user.ID, now.Add(-time.Hour).UTC()).
+		Order("created_at DESC").Find(&recent).Error; err != nil {
+		return "", httpx.Internal(err)
+	}
+	if len(recent) >= resetCodesPerHour || (len(recent) > 0 && now.Sub(recent[0].CreatedAt) < resetCodeCooldown) {
+		slog.Info("password reset request ignored: too many codes", "user_id", user.ID)
+		return "", nil
+	}
+
+	code, err := security.NewResetCode()
 	if err != nil {
 		return "", httpx.Internal(err)
 	}
+	id := uuid.NewString()
 	token := models.PasswordResetToken{
+		ID:        id,
 		UserID:    user.ID,
-		TokenHash: hash,
-		ExpiresAt: time.Now().Add(s.cfg.ResetTokenTTL),
+		TokenHash: security.HashResetCode(s.cfg.JWTSecret, id, code),
+		ExpiresAt: now.Add(s.cfg.ResetTokenTTL).UTC(),
 	}
-	if err := s.db.WithContext(ctx).Create(&token).Error; err != nil {
+	if err := db.Create(&token).Error; err != nil {
 		return "", httpx.Internal(err)
 	}
-	slog.Info("password reset requested", "user_id", user.ID, "email", user.Email, "expires_at", token.ExpiresAt)
-	return raw, nil
+	slog.Info("password reset requested", "user_id", user.ID, "expires_at", token.ExpiresAt)
+
+	if s.mail != nil {
+		// In the background, so the response time doesn't tell whether the
+		// account exists.
+		go func() {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+			defer cancel()
+			if err := s.mail.SendResetCode(ctx, user.Email, user.Name, code, s.cfg.ResetTokenTTL); err != nil {
+				slog.Error("password reset e-mail not sent", "user_id", user.ID, "error", err)
+			}
+		}()
+	}
+	return code, nil
 }
 
-func (s *AuthService) ResetPassword(ctx context.Context, rawToken, newPassword string) error {
-	hash := security.HashToken(rawToken)
-	var token models.PasswordResetToken
-	err := s.db.WithContext(ctx).Where("token_hash = ?", hash).First(&token).Error
+// ResetPassword sets a new password using the latest code sent to the e-mail
+// and ends every open session. All failures look the same to the caller.
+func (s *AuthService) ResetPassword(ctx context.Context, email, code, newPassword string) error {
+	db := s.db.WithContext(ctx)
+	invalid := httpx.BadRequest("código inválido ou expirado")
+
+	var user models.User
+	err := db.Where("email = ?", normalizeEmail(email)).First(&user).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return httpx.BadRequest("token de recuperação inválido")
+		return invalid
 	}
 	if err != nil {
 		return httpx.Internal(err)
 	}
-	if !token.Active(time.Now()) {
-		return httpx.BadRequest("token de recuperação expirado")
+	var token models.PasswordResetToken
+	err = db.Where("user_id = ?", user.ID).Order("created_at DESC").First(&token).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return invalid
+	}
+	if err != nil {
+		return httpx.Internal(err)
+	}
+
+	// Count the guess before checking it, in one statement, so parallel
+	// requests can't get extra tries.
+	now := time.Now().UTC()
+	claim := db.Model(&models.PasswordResetToken{}).
+		Where("id = ? AND used_at IS NULL AND expires_at > ? AND attempts < ?", token.ID, now, resetCodeAttempts).
+		Update("attempts", gorm.Expr("attempts + 1"))
+	if claim.Error != nil {
+		return httpx.Internal(claim.Error)
+	}
+	hash := security.HashResetCode(s.cfg.JWTSecret, token.ID, code)
+	if claim.RowsAffected == 0 || subtle.ConstantTimeCompare([]byte(hash), []byte(token.TokenHash)) != 1 {
+		return invalid
 	}
 
 	passwordHash, err := security.HashPassword(newPassword)
 	if err != nil {
 		return httpx.Internal(err)
 	}
-	now := time.Now()
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&models.User{}).Where("id = ?", token.UserID).
+	return db.Transaction(func(tx *gorm.DB) error {
+		used := tx.Model(&models.PasswordResetToken{}).Where("id = ? AND used_at IS NULL", token.ID).Update("used_at", now)
+		if used.Error != nil {
+			return used.Error
+		}
+		if used.RowsAffected == 0 {
+			return invalid
+		}
+		if err := tx.Model(&models.User{}).Where("id = ?", user.ID).
 			Update("password_hash", passwordHash).Error; err != nil {
 			return err
 		}
-		if err := tx.Model(&token).Update("used_at", now).Error; err != nil {
-			return err
-		}
 		return tx.Model(&models.RefreshToken{}).
-			Where("user_id = ? AND revoked_at IS NULL", token.UserID).
+			Where("user_id = ? AND revoked_at IS NULL", user.ID).
 			Update("revoked_at", now).Error
 	})
 }

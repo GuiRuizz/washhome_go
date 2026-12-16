@@ -7,6 +7,7 @@ import (
 	"github.com/washhome/api/internal/config"
 	"github.com/washhome/api/internal/handlers"
 	"github.com/washhome/api/internal/httpx"
+	"github.com/washhome/api/internal/mailer"
 	"github.com/washhome/api/internal/middleware"
 	"github.com/washhome/api/internal/models"
 	"github.com/washhome/api/internal/security"
@@ -25,7 +26,11 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	tokens := security.NewTokenManager(cfg.JWTSecret, cfg.AccessTokenTTL)
 	catalog := services.NewCatalogService(db)
 	payments := services.NewPaymentService(db, cfg, catalog)
-	authService := services.NewAuthService(db, cfg, tokens)
+	var mail services.ResetCodeSender
+	if cfg.EmailEnabled() {
+		mail = mailer.New(cfg.ResendAPIKey, cfg.EmailFrom)
+	}
+	authService := services.NewAuthService(db, cfg, tokens, mail)
 	vehicles := services.NewVehicleService(db)
 	addresses := services.NewAddressService(db)
 	orders := services.NewOrderService(db, payments, catalog)

@@ -1,12 +1,14 @@
 package security
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math/big"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -96,4 +98,21 @@ func NewRandomToken() (raw, hash string, err error) {
 func HashToken(raw string) string {
 	sum := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(sum[:])
+}
+
+// NewResetCode returns a random 6-digit code.
+func NewResetCode() (string, error) {
+	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%06d", n), nil
+}
+
+// HashResetCode returns the HMAC of a reset code. The secret keeps the few
+// possible codes from being guessed offline, and id makes each hash unique.
+func HashResetCode(secret, id, code string) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte("password-reset:" + id + ":" + code))
+	return hex.EncodeToString(mac.Sum(nil))
 }
