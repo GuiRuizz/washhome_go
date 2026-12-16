@@ -1,6 +1,7 @@
 package database
 
 import (
+	"errors"
 	"log/slog"
 
 	"github.com/washhome/api/internal/models"
@@ -8,9 +9,9 @@ import (
 	"gorm.io/gorm"
 )
 
-// Seed inserts the reference catalog and demo accounts. It is idempotent and
-// safe to run on every startup.
-func Seed(db *gorm.DB) error {
+// Seed inserts the reference catalog and, with demo, the demo accounts and
+// sample products. It is idempotent and safe to run on every startup.
+func Seed(db *gorm.DB, demo bool) error {
 	services := []models.Service{
 		{ID: "srv-simples", Name: "Lavagem Simples", Description: "Lavagem externa, rodas e secagem", DurationMin: 40, BasePriceCents: 4000, Icon: "sparkle", Active: true},
 		{ID: "srv-completa", Name: "Lavagem Completa", Description: "Externa + aspiração e limpeza interna", DurationMin: 70, BasePriceCents: 7000, Icon: "sparkle", Active: true},
@@ -56,14 +57,49 @@ func Seed(db *gorm.DB) error {
 		return err
 	}
 
-	if err := seedDemoAccounts(db); err != nil {
-		return err
-	}
 	if err := seedStore(db); err != nil {
 		return err
 	}
+	if demo {
+		if err := seedDemoAccounts(db); err != nil {
+			return err
+		}
+		if err := seedDemoStore(db); err != nil {
+			return err
+		}
+	}
 
-	slog.Info("catalog seeded")
+	slog.Info("catalog seeded", "demo", demo)
+	return nil
+}
+
+// ensureAdmin creates the first admin. An existing account is left as it is:
+// promoting it would hand admin access to whoever registered the e-mail first.
+func ensureAdmin(db *gorm.DB, email, password string) error {
+	var user models.User
+	err := db.Where("email = ?", email).First(&user).Error
+	if err == nil {
+		if user.Role != models.RoleAdmin {
+			slog.Warn("ADMIN_EMAIL belongs to a non-admin account; admin not created", "user_id", user.ID)
+		}
+		return nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+
+	hash, err := security.HashPassword(password)
+	if err != nil {
+		return err
+	}
+	user = models.User{
+		Name: "Admin Wash Home", Email: email, PasswordHash: hash,
+		Role: models.RoleAdmin, EmailVerified: true, Status: models.UserStatusActive,
+	}
+	if err := db.Create(&user).Error; err != nil {
+		return err
+	}
+	slog.Info("admin account created", "user_id", user.ID)
 	return nil
 }
 

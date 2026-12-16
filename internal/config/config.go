@@ -47,6 +47,12 @@ type Config struct {
 	CORSOrigins  []string
 	LogLevel     string
 	SeedDatabase bool
+	// SeedDemo also inserts demo accounts (public passwords) and sample products.
+	SeedDemo bool
+
+	// AdminEmail and AdminPassword create the first admin on startup.
+	AdminEmail    string
+	AdminPassword string
 }
 
 // Load reads the configuration from the environment, applying safe defaults
@@ -83,7 +89,10 @@ func Load() (*Config, error) {
 		CORSOrigins:             splitCSV(getenv("CORS_ORIGINS", "*")),
 		LogLevel:                strings.ToLower(getenv("LOG_LEVEL", "info")),
 		SeedDatabase:            getBool("SEED_DATABASE", true),
+		AdminEmail:              strings.ToLower(getenv("ADMIN_EMAIL", "")),
+		AdminPassword:           getenv("ADMIN_PASSWORD", ""),
 	}
+	cfg.SeedDemo = getBool("SEED_DEMO", !cfg.IsProduction())
 
 	if cfg.DBDriver == "" {
 		switch {
@@ -110,9 +119,21 @@ func Load() (*Config, error) {
 		if len(cfg.JWTSecret) < 32 {
 			return nil, fmt.Errorf("JWT_SECRET must have at least 32 characters in production")
 		}
+		// The SQLite default would be wiped on every deploy of a container.
+		if getenv("DATABASE_URL", "") == "" {
+			return nil, fmt.Errorf("DATABASE_URL is required in production")
+		}
 	}
 	if cfg.JWTSecret == "" {
 		cfg.JWTSecret = "washhome-development-secret-change-me-please"
+	}
+
+	if (cfg.AdminEmail == "") != (cfg.AdminPassword == "") {
+		return nil, fmt.Errorf("set ADMIN_EMAIL and ADMIN_PASSWORD together")
+	}
+	// bcrypt rejects passwords over 72 bytes.
+	if n := len(cfg.AdminPassword); n > 0 && (n < 12 || n > 72) {
+		return nil, fmt.Errorf("ADMIN_PASSWORD must have between 12 and 72 characters")
 	}
 
 	if cfg.PlatformFeePercent < 0 || cfg.PlatformFeePercent > 100 {
