@@ -23,6 +23,10 @@ type Config struct {
 
 	GoogleClientIDs []string
 
+	// ResendAPIKey enables e-mails. EmailFrom must use a domain verified there.
+	ResendAPIKey string
+	EmailFrom    string
+
 	// UploadDir stores files sent by users (photos) when no S3 bucket is set.
 	UploadDir string
 	// S3* point at an S3-compatible bucket (MinIO, R2, B2, AWS). Empty
@@ -70,8 +74,10 @@ func Load() (*Config, error) {
 		JWTSecret:               getenv("JWT_SECRET", ""),
 		AccessTokenTTL:          getDuration("JWT_ACCESS_TTL", 30*time.Minute),
 		RefreshTokenTTL:         getDuration("JWT_REFRESH_TTL", 30*24*time.Hour),
-		ResetTokenTTL:           getDuration("PASSWORD_RESET_TTL", time.Hour),
+		ResetTokenTTL:           getDuration("PASSWORD_RESET_TTL", 15*time.Minute),
 		GoogleClientIDs:         splitCSV(getenv("GOOGLE_CLIENT_IDS", getenv("GOOGLE_CLIENT_ID", ""))),
+		ResendAPIKey:            getenv("RESEND_API_KEY", ""),
+		EmailFrom:               getenv("EMAIL_FROM", ""),
 		UploadDir:               getenv("UPLOAD_DIR", "uploads"),
 		S3Endpoint:              getenv("S3_ENDPOINT", ""),
 		S3AccessKey:             getenv("S3_ACCESS_KEY", ""),
@@ -139,6 +145,9 @@ func Load() (*Config, error) {
 	if cfg.PlatformFeePercent < 0 || cfg.PlatformFeePercent > 100 {
 		return nil, fmt.Errorf("PLATFORM_FEE_PERCENT must be between 0 and 100")
 	}
+	if cfg.ResendAPIKey != "" && cfg.EmailFrom == "" {
+		return nil, fmt.Errorf("EMAIL_FROM is required with RESEND_API_KEY")
+	}
 	if cfg.AccessTokenTTL <= 0 || cfg.RefreshTokenTTL <= 0 {
 		return nil, fmt.Errorf("token TTLs must be positive")
 	}
@@ -149,6 +158,8 @@ func Load() (*Config, error) {
 func (c *Config) IsProduction() bool { return c.Env == "production" }
 
 func (c *Config) StripeEnabled() bool { return c.StripeSecretKey != "" }
+
+func (c *Config) EmailEnabled() bool { return c.ResendAPIKey != "" }
 
 func (c *Config) GoogleEnabled() bool { return len(c.GoogleClientIDs) > 0 }
 

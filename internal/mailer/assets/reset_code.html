@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Redefinir senha</title>
+</head>
+<body style="margin:0;padding:0;background-color:#eef3f8;">
+<div style="display:none;max-height:0;overflow:hidden;">Use o código para criar uma nova senha. Ele vale por {{.Validity}}.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#eef3f8">
+<tr><td align="center" style="padding:32px 16px;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;font-family:Arial,Helvetica,sans-serif;color:#0e1c2b;">
+    <tr><td align="center" bgcolor="#0e1c2b" style="padding:28px 24px;border-radius:16px 16px 0 0;border-bottom:4px solid #ffc83d;">
+      <img src="cid:logo" width="240" alt="Wash Home" style="display:block;width:240px;max-width:100%;height:auto;border:0;color:#ffffff;font-size:24px;font-weight:bold;">
+    </td></tr>
+    <tr><td bgcolor="#ffffff" style="padding:32px 28px;border-radius:0 0 16px 16px;">
+      <h1 style="margin:0 0 16px;font-size:24px;line-height:30px;">Redefinir sua senha</h1>
+      <p style="margin:0 0 24px;font-size:16px;line-height:24px;">Olá, {{.Name}}! Digite este código no site ou no aplicativo para criar uma nova senha:</p>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+        <tr><td align="center" bgcolor="#d6e6f7" style="padding:20px 8px;border-radius:12px;font-size:36px;line-height:42px;font-weight:bold;letter-spacing:8px;color:#123f70;">{{.Code}}</td></tr>
+      </table>
+      <p style="margin:24px 0 0;font-size:16px;line-height:24px;">Ele vale por <strong>{{.Validity}}</strong> e só pode ser usado uma vez. Não compartilhe este código com ninguém.</p>
+      <p style="margin:24px 0 0;padding-top:20px;border-top:1px solid #dbe5ef;font-size:14px;line-height:21px;color:#51657a;">Se você não pediu a troca, ignore este e-mail: sua senha continua a mesma.</p>
+    </td></tr>
+  </table>
+</td></tr>
+</table>
+</body>
+</html>

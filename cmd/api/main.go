@@ -39,6 +39,10 @@ func main() {
 		slog.Warn("Google login is not configured; set GOOGLE_CLIENT_IDS to enable it")
 	}
 
+	if !cfg.EmailEnabled() {
+		slog.Warn("E-mail is not configured; password recovery codes will not be sent. Set RESEND_API_KEY and EMAIL_FROM")
+	}
+
 	store, err := storage.New(context.Background(), cfg)
 	if err != nil {
 		slog.Error("failed to open file storage", "error", err)

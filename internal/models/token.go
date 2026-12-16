@@ -28,13 +28,15 @@ func (t *RefreshToken) Active(now time.Time) bool {
 	return t.RevokedAt == nil && now.Before(t.ExpiresAt)
 }
 
-// PasswordResetToken is a single-use password recovery token.
+// PasswordResetToken is a single-use password recovery code. Only its HMAC is
+// persisted; Attempts counts the guesses made against it.
 type PasswordResetToken struct {
 	ID        string     `gorm:"type:char(36);primaryKey" json:"id"`
 	UserID    string     `gorm:"type:char(36);not null;index" json:"userId"`
 	TokenHash string     `gorm:"size:64;uniqueIndex;not null" json:"-"`
 	ExpiresAt time.Time  `gorm:"not null;index" json:"expiresAt"`
 	UsedAt    *time.Time `json:"usedAt"`
+	Attempts  int        `gorm:"not null;default:0" json:"-"`
 	CreatedAt time.Time  `json:"createdAt"`
 }
 
@@ -43,8 +45,4 @@ func (t *PasswordResetToken) BeforeCreate(_ *gorm.DB) error {
 		t.ID = uuid.NewString()
 	}
 	return nil
-}
-
-func (t *PasswordResetToken) Active(now time.Time) bool {
-	return t.UsedAt == nil && now.Before(t.ExpiresAt)
 }
