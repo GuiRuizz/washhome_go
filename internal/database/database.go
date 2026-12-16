@@ -72,8 +72,13 @@ func Open(cfg *config.Config) (*gorm.DB, error) {
 	}
 
 	if cfg.SeedDatabase {
-		if err := Seed(db); err != nil {
+		if err := Seed(db, cfg.SeedDemo); err != nil {
 			return nil, fmt.Errorf("seed: %w", err)
+		}
+	}
+	if cfg.AdminEmail != "" {
+		if err := ensureAdmin(db, cfg.AdminEmail, cfg.AdminPassword); err != nil {
+			return nil, fmt.Errorf("create admin: %w", err)
 		}
 	}
 	if err := backfill(db); err != nil {

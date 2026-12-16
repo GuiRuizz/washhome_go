@@ -50,6 +50,7 @@ func newTestEnv(t *testing.T) (http.Handler, *config.Config, *gorm.DB) {
 		CORSOrigins:        []string{"*"},
 		LogLevel:           "error",
 		SeedDatabase:       true,
+		SeedDemo:           true,
 		UploadDir:          t.TempDir(),
 	}
 

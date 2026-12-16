@@ -8,9 +8,9 @@ import (
 	"gorm.io/gorm"
 )
 
-// Store seed: the Wash Home seller, a demo sponsor (sponsor@washhome.com /
-// 123456), the category tree and sample products. Idempotent like the rest
-// of the seed: existing rows are left as they are.
+// Store seed: the Wash Home seller and the category tree, plus (demo only) a
+// sponsor (sponsor@washhome.com / 123456) and sample products. Idempotent like
+// the rest of the seed: existing rows are left as they are.
 
 const demoSponsorSellerID = "seller-demo-autobrilho"
 
@@ -66,25 +66,10 @@ var storeProducts = []seedProduct{
 }
 
 func seedStore(db *gorm.DB) error {
-	sellers := []models.Seller{
-		{ID: models.PlatformSellerID, Kind: models.SellerPlatform, Name: "Wash Home", Slug: "wash-home", Email: "loja@washhome.com", Status: models.SellerActive},
-		{ID: demoSponsorSellerID, Kind: models.SellerSponsor, Name: "AutoBrilho Distribuidora", Slug: "autobrilho", Email: "contato@autobrilho.com.br", Phone: "(11) 3333-4444", Document: "12.345.678/0001-90", Status: models.SellerActive, CommissionPercent: 12, Plan: "parceiro"},
-	}
-	for i := range sellers {
-		s := sellers[i]
-		if err := db.FirstOrCreate(&s, "id = ?", s.ID).Error; err != nil {
-			return err
-		}
-	}
-	sponsorUser, err := findOrCreateDemoUser(db, models.RoleSponsor, "Carla Mendes", "sponsor@washhome.com", "(11) 95555-4444")
-	if err != nil {
+	platform := models.Seller{ID: models.PlatformSellerID, Kind: models.SellerPlatform, Name: "Wash Home", Slug: "wash-home", Email: "loja@washhome.com", Status: models.SellerActive}
+	if err := db.FirstOrCreate(&platform, "id = ?", platform.ID).Error; err != nil {
 		return err
 	}
-	member := models.SellerMember{UserID: sponsorUser.ID, SellerID: demoSponsorSellerID}
-	if err := db.FirstOrCreate(&member, "user_id = ?", sponsorUser.ID).Error; err != nil {
-		return err
-	}
-
 	for i, c := range storeCategories {
 		root := models.ProductCategory{ID: c.id, Name: c.name, Slug: c.id[4:], Position: i, Active: true}
 		if err := db.FirstOrCreate(&root, "id = ?", root.ID).Error; err != nil {
@@ -97,6 +82,22 @@ func seedStore(db *gorm.DB) error {
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+func seedDemoStore(db *gorm.DB) error {
+	sponsor := models.Seller{ID: demoSponsorSellerID, Kind: models.SellerSponsor, Name: "AutoBrilho Distribuidora", Slug: "autobrilho", Email: "contato@autobrilho.com.br", Phone: "(11) 3333-4444", Document: "12.345.678/0001-90", Status: models.SellerActive, CommissionPercent: 12, Plan: "parceiro"}
+	if err := db.FirstOrCreate(&sponsor, "id = ?", sponsor.ID).Error; err != nil {
+		return err
+	}
+	sponsorUser, err := findOrCreateDemoUser(db, models.RoleSponsor, "Carla Mendes", "sponsor@washhome.com", "(11) 95555-4444")
+	if err != nil {
+		return err
+	}
+	member := models.SellerMember{UserID: sponsorUser.ID, SellerID: demoSponsorSellerID}
+	if err := db.FirstOrCreate(&member, "user_id = ?", sponsorUser.ID).Error; err != nil {
+		return err
 	}
 
 	now := time.Now().UTC()

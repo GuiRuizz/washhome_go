@@ -112,9 +112,11 @@ automatically without overriding variables already present in the process.
 | `APP_ENV`                   | `development`                             | `production` enables Gin release mode and stricter checks. |
 | `PORT`                      | `8080`                                    | HTTP port. |
 | `LOG_LEVEL`                 | `info`                                    | `debug`, `info`, `warn`, `error`. |
-| `DATABASE_URL`              | `washhome.db`                             | SQLite file path or PostgreSQL DSN. |
+| `DATABASE_URL`              | `washhome.db`                             | SQLite file path or PostgreSQL DSN. **Required in production.** |
 | `DB_DRIVER`                 | auto                                      | `sqlite` or `postgres`. Auto-detected from `DATABASE_URL`. |
-| `SEED_DATABASE`             | `true`                                    | Seed catalog and demo accounts on startup. |
+| `SEED_DATABASE`             | `true`                                    | Seed the catalog on startup. |
+| `SEED_DEMO`                 | `true`, `false` in production             | Also seed demo accounts and sample products. Needs `SEED_DATABASE`. |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | _(empty)_                            | Creates the first admin on startup (password: 12 to 72 characters). An existing account is never changed. |
 | `JWT_SECRET`                | dev fallback                              | **Required in production**, minimum 32 characters. |
 | `JWT_ACCESS_TTL`            | `30m`                                     | Access token lifetime. |
 | `JWT_REFRESH_TTL`           | `720h`                                    | Refresh token lifetime. |
@@ -150,13 +152,16 @@ idempotent and inserts:
 - **Add-ons** – motor, ar-condicionado, vidros, bancos
 - **Vehicle multipliers** – hatch 1.0, sedan 1.15, suv 1.3, pickup 1.4, van 1.5
 - **Coupon** – `BEMVINDO10` (10%)
+- **Store** – the Wash Home seller and 7 categories with subcategories
+
+With `SEED_DEMO` (the default outside production) it also inserts:
+
 - **Demo accounts**
   - Customer: `demo@washhome.com` / `123456` (with a seeded vehicle and address)
   - Provider: `provider@washhome.com` / `123456`
   - Admin: `admin@washhome.com` / `123456`
   - Sponsor: `sponsor@washhome.com` / `123456` (seller "AutoBrilho Distribuidora", 12% commission)
-- **Store** – 7 categories with subcategories and 21 products: 16 from Wash Home
-  and 5 from the demo sponsor (published, pending review and draft)
+- **Sample products** – 21: 16 from Wash Home and 5 from the demo sponsor (published, pending review and draft)
 
 To start fresh with SQLite, stop the server and delete `washhome.db` (plus the
 `-shm`/`-wal` files). Disable seeding with `SEED_DATABASE=false`.
@@ -182,6 +187,38 @@ go run ./cmd/api
 ```
 
 MySQL is not supported.
+
+## Deploy (Railway)
+
+Railway builds the `Dockerfile` on its own. The image runs with
+`APP_ENV=production`, so demo data stays off.
+
+1. Create a project with a **PostgreSQL** database and a service from this
+   repository.
+2. Create a Cloudflare R2 bucket and an API token that can read and write it.
+   Files saved on the container's disk are lost on every deploy.
+3. Set the service variables:
+
+   | Variable | Value |
+   | --- | --- |
+   | `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` |
+   | `JWT_SECRET` | output of `openssl rand -hex 32` |
+   | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | the first admin; remove both after the first start |
+   | `FRONTEND_URL` / `CORS_ORIGINS` | the website URL, such as `https://app.example.com` |
+   | `S3_ENDPOINT` | `https://<account>.r2.cloudflarestorage.com` |
+   | `S3_ACCESS_KEY` / `S3_SECRET_KEY` / `S3_BUCKET` | from R2 |
+   | `S3_REGION` | `auto` |
+   | `STRIPE_*`, `GOOGLE_CLIENT_IDS` | see [Configuration](#configuration) |
+
+4. In the service settings, set the health check path to `/readyz`, keep **one
+   replica** (the login rate limit is in memory) and leave serverless/sleep
+   **off**: background jobs expire orders and process payouts.
+5. In Stripe, point the webhook at `https://<api-domain>/webhooks/stripe`.
+
+`SEED_DEMO=false` does not delete demo accounts that are already in a database.
+Start production on an empty one.
+
+---
 
 ## Photo storage
 
