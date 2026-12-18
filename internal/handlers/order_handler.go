@@ -64,6 +64,9 @@ func (h *Handler) CreateOrder(c *gin.Context) {
 	if !bindJSON(c, &req) {
 		return
 	}
+	if req.CouponCode != "" && !h.featureOn(c, models.FeatureCoupons) {
+		return
+	}
 	var ok bool
 	if req.IdempotencyKey, ok = idempotencyKey(c); !ok {
 		return

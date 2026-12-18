@@ -41,6 +41,8 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	h.SetMedia(services.NewMediaService(db, store))
 	h.SetStore(services.NewStoreService(db, store, payments))
 	h.SetWallet(services.NewWalletService(db, services.ManualPix{}))
+	h.SetFeatures(services.NewFeatureService(db))
+	feature := h.RequireFeature
 
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery(), middleware.RequestID(), middleware.CORS(cfg.CORSOrigins))
@@ -54,30 +56,32 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 
 	// ---- Public ----
 	api.GET("/config", h.StripeConfig)
+	api.GET("/features", h.Features)
 	api.GET("/catalog", h.Catalog)
 	api.GET("/catalog/time-slots", h.TimeSlots)
-	api.POST("/catalog/coupons/validate", h.ValidateCoupon)
+	api.POST("/catalog/coupons/validate", feature(models.FeatureCoupons), h.ValidateCoupon)
 	api.GET("/providers", h.ListProviders)
 	api.GET("/media/avatars/:user/:file", h.Avatar)
 	api.GET("/media/products/:product/:file", h.ProductImage)
 
 	// ---- Store (public catalog) ----
-	api.GET("/store/categories", h.StoreCategories)
-	api.GET("/store/featured", h.StoreFeatured)
-	api.GET("/store/products", h.StoreProducts)
-	api.GET("/store/products/facets", h.StoreFacets)
-	api.GET("/store/products/:slug", h.StoreProduct)
+	storeOn := feature(models.FeatureStore)
+	api.GET("/store/categories", storeOn, h.StoreCategories)
+	api.GET("/store/featured", storeOn, h.StoreFeatured)
+	api.GET("/store/products", storeOn, h.StoreProducts)
+	api.GET("/store/products/facets", storeOn, h.StoreFacets)
+	api.GET("/store/products/:slug", storeOn, h.StoreProduct)
 	api.GET("/providers/:id", h.GetProvider)
 
 	authGroup := api.Group("/auth")
 	authGroup.Use(middleware.RateLimit(60))
 	authGroup.POST("/register", h.Register)
 	authGroup.POST("/login", h.Login)
-	authGroup.POST("/google", h.GoogleLogin)
+	authGroup.POST("/google", feature(models.FeatureGoogleLogin), h.GoogleLogin)
 	authGroup.POST("/refresh", h.Refresh)
 	authGroup.POST("/logout", h.Logout)
-	authGroup.POST("/forgot-password", h.ForgotPassword)
-	authGroup.POST("/reset-password", h.ResetPassword)
+	authGroup.POST("/forgot-password", feature(models.FeaturePasswordReset), h.ForgotPassword)
+	authGroup.POST("/reset-password", feature(models.FeaturePasswordReset), h.ResetPassword)
 
 	// ---- Authenticated (customer + provider + admin) ----
 	protected := api.Group("")
@@ -115,8 +119,8 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	// ---- Customer-only ----
 	customer := protected.Group("")
 	customer.Use(middleware.RequireRole(models.RoleCustomer))
-	customer.POST("/orders", h.CreateOrder)
-	customer.POST("/orders/:id/review", h.CreateReview)
+	customer.POST("/orders", feature(models.FeatureBooking), h.CreateOrder)
+	customer.POST("/orders/:id/review", feature(models.FeatureReviews), h.CreateReview)
 	customer.POST("/orders/:id/payment-intent", h.CreatePaymentIntent)
 	customer.POST("/orders/:id/payment/confirm", h.ConfirmPayment)
 
@@ -130,7 +134,7 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	provider.PUT("/pix-key", h.SetPixKey)
 	provider.GET("/wallet", h.Wallet)
 	provider.GET("/wallet/preview", h.WalletPreview)
-	provider.POST("/wallet/payouts", h.RequestPayout)
+	provider.POST("/wallet/payouts", feature(models.FeatureWalletPayouts), h.RequestPayout)
 	provider.POST("/connect/onboarding", h.ProviderConnectOnboarding)
 	provider.GET("/orders", h.ListOrders)
 	provider.GET("/orders/available", h.AvailableOrders)
@@ -148,10 +152,12 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	adminGroup := protected.Group("/admin")
 	adminGroup.Use(middleware.RequireRole(models.RoleAdmin))
 	adminGroup.GET("/stats", h.AdminStats)
+	adminGroup.GET("/features", h.AdminFeatures)
+	adminGroup.PATCH("/features/:key", h.AdminUpdateFeature)
 
 	// ---- Store: buyers (customers and Washers) ----
 	buyers := protected.Group("/store")
-	buyers.Use(middleware.RequireRole(models.RoleCustomer, models.RoleProvider))
+	buyers.Use(middleware.RequireRole(models.RoleCustomer, models.RoleProvider), storeOn)
 	buyers.GET("/cart", h.StoreCart)
 	buyers.PUT("/cart/items/:productId", h.SetStoreCartItem)
 	buyers.DELETE("/cart", h.ClearStoreCart)

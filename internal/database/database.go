@@ -70,6 +70,9 @@ func Open(cfg *config.Config) (*gorm.DB, error) {
 	if err := migrate(db); err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
+	if err := ensureFeatureFlags(db); err != nil {
+		return nil, fmt.Errorf("feature flags: %w", err)
+	}
 
 	if cfg.SeedDatabase {
 		if err := Seed(db, cfg.SeedDemo); err != nil {
@@ -121,5 +124,6 @@ func migrate(db *gorm.DB) error {
 		&models.StripeWebhookEvent{},
 		&models.RefreshToken{},
 		&models.PasswordResetToken{},
+		&models.FeatureFlag{},
 	)
 }
