@@ -10,10 +10,11 @@ import (
 // CORS builds the CORS middleware from the configured origins.
 func CORS(origins []string) gin.HandlerFunc {
 	// Idempotency-Key: checkout and wallet payouts send it; browser clients
-	// on another origin (Flutter web) need it allowed.
+	// on another origin (Flutter web) need it allowed. X-Client-Platform
+	// says which app a request comes from, for the feature flags.
 	cfg := cors.Config{
 		AllowMethods:     []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
-		AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization", "X-Request-ID", "Idempotency-Key"},
+		AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization", "X-Request-ID", "Idempotency-Key", "X-Client-Platform"},
 		ExposeHeaders:    []string{"X-Request-ID"},
 		MaxAge:           12 * time.Hour,
 		AllowCredentials: false,

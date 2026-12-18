@@ -23,6 +23,7 @@ type Handler struct {
 	media      *services.MediaService
 	store      *services.StoreService
 	wallet     *services.WalletService
+	features   *services.FeatureService
 }
 
 func (h *Handler) SetWallet(w *services.WalletService) { h.wallet = w }
