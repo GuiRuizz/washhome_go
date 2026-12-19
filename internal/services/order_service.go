@@ -475,6 +475,11 @@ func (s *OrderService) applyStatus(ctx context.Context, order *models.Order, tar
 		if err := s.payment.SettleOrder(ctx, order); err != nil {
 			slog.Error("failed to settle completed order", "order_id", order.ID, "error", err)
 		}
+		if order.ProviderID != nil {
+			if err := CheckGoals(ctx, s.db, *order.ProviderID, now); err != nil {
+				slog.Error("failed to check goals", "order_id", order.ID, "error", err)
+			}
+		}
 	}
 	return s.Get(ctx, order.CustomerID, models.RoleAdmin, order.ID)
 }

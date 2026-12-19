@@ -95,6 +95,36 @@ type Order struct {
 	CompletionCode         string             `json:"completionCode,omitempty"`
 	CompletionAttemptsLeft *int               `json:"completionAttemptsLeft,omitempty"`
 	CompletionDispute      *CompletionDispute `json:"completionDispute,omitempty"`
+
+	// Earnings is the Washer's share; only Washers get it, in place of the prices.
+	Earnings      float64 `json:"earnings,omitempty"`
+	EarningsCents int64   `json:"earningsCents,omitempty"`
+}
+
+// ForWasher swaps what the customer pays (prices, coupon, payment) for the
+// Washer's share: the platform fee is never shown to Washers.
+func (o *Order) ForWasher(earningsCents int64) {
+	o.Price, o.Discount, o.Total = 0, 0, 0
+	o.PriceCents, o.DiscountCents, o.TotalCents = 0, 0, 0
+	o.CouponCode, o.Payment = nil, nil
+	for i := range o.Items {
+		o.Items[i].Price, o.Items[i].PriceCents = 0, 0
+		for j := range o.Items[i].AddOns {
+			o.Items[i].AddOns[j].Price = 0
+		}
+	}
+	for i := range o.AddOns {
+		o.AddOns[i].Price = 0
+	}
+	if o.Service != nil {
+		o.Service.BasePrice = 0
+	}
+	for i := range o.Items {
+		if o.Items[i].Service != nil {
+			o.Items[i].Service.BasePrice = 0
+		}
+	}
+	o.Earnings, o.EarningsCents = CentsToReais(earningsCents), earningsCents
 }
 
 // OrderItem is one car of an order with its price (before the coupon).

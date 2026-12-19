@@ -45,6 +45,11 @@ func (h *Handler) ConfirmPayment(c *gin.Context) {
 }
 
 func (h *Handler) GetOrderPayment(c *gin.Context) {
+	// The payment shows the platform fee, which Washers never see.
+	if middleware.CurrentRole(c) == models.RoleProvider {
+		httpx.RespondError(c, httpx.Forbidden("acesso negado"))
+		return
+	}
 	if _, err := h.orders.Get(c.Request.Context(), middleware.CurrentUserID(c), middleware.CurrentRole(c), c.Param("id")); err != nil {
 		httpx.RespondError(c, err)
 		return
@@ -63,8 +68,7 @@ func (h *Handler) StripeConfig(c *gin.Context) {
 		"stripePublishableKey": h.cfg.StripePublishableKey,
 		"stripeCurrency":       h.cfg.StripeCurrency,
 		"googleEnabled":        h.cfg.GoogleEnabled(),
-		"platformFeePercent":   h.cfg.PlatformFeePercent,
-		"paymentMethods":       []models.PaymentMethod{models.PaymentMethodPix, models.PaymentMethodCreditCard, models.PaymentMethodCash},
+		"paymentMethods":       []models.PaymentMethod{models.PaymentMethodPix, models.PaymentMethodCreditCard},
 	})
 }
 

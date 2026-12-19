@@ -48,6 +48,7 @@ const (
 	EntryPayoutFee      WalletEntryKind = "payout_fee"
 	EntryPayoutReversal WalletEntryKind = "payout_reversal"
 	EntryAdjustment     WalletEntryKind = "adjustment"
+	EntryGoalBonus      WalletEntryKind = "goal_bonus"
 )
 
 // WalletEntry is one line of a provider's statement. The balance is the sum of

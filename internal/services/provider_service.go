@@ -136,7 +136,6 @@ func (s *ProviderService) Earnings(ctx context.Context, providerID string) (*dto
 		}
 		payment := order.Payment
 		summary.CompletedOrders++
-		summary.TotalPlatformFee += dto.CentsToReais(payment.PlatformFeeCents)
 		if payment.PaidOutAt != nil || payment.Method == models.PaymentMethodCash || inWallet[order.ID] {
 			summary.TotalEarned += dto.CentsToReais(payment.ProviderAmountCents)
 		} else {
@@ -152,8 +151,6 @@ func (s *ProviderService) Earnings(ctx context.Context, providerID string) (*dto
 		}
 		summary.Payments = append(summary.Payments, dto.EarningsItem{
 			OrderID:        order.ID,
-			Amount:         dto.CentsToReais(payment.AmountCents),
-			PlatformFee:    dto.CentsToReais(payment.PlatformFeeCents),
 			ProviderAmount: dto.CentsToReais(payment.ProviderAmountCents),
 			Status:         status,
 			CompletedAt:    order.CompletedAt,
