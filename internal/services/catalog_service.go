@@ -94,13 +94,57 @@ func (s *CatalogService) ValidateCoupon(ctx context.Context, code string) (*dto.
 		return nil, err
 	}
 	if coupon == nil {
-		return &dto.CouponResult{Valid: false, Message: "cupom inválido"}, nil
+		return &dto.CouponResult{Valid: false, Message: "Cupom inválido"}, nil
 	}
 	return &dto.CouponResult{
 		Valid:   true,
 		Rate:    float64(coupon.Percent) / 100,
-		Message: "cupom aplicado!",
+		Message: "Cupom aplicado!",
 	}, nil
+}
+
+func (s *CatalogService) ListCoupons(ctx context.Context) ([]models.Coupon, error) {
+	var coupons []models.Coupon
+	if err := s.db.WithContext(ctx).Order("created_at desc").Find(&coupons).Error; err != nil {
+		return nil, httpx.Internal(err)
+	}
+	return coupons, nil
+}
+
+func (s *CatalogService) CreateCoupon(ctx context.Context, in dto.CouponInput) (*models.Coupon, error) {
+	code := strings.ToUpper(strings.TrimSpace(in.Code))
+	if len(code) < 3 || strings.ContainsAny(code, " \t") {
+		return nil, httpx.ValidationError("código deve ter ao menos 3 caracteres, sem espaços")
+	}
+	if in.Percent < 1 || in.Percent > 100 {
+		return nil, httpx.ValidationError("desconto deve ser de 1% a 100%")
+	}
+	if in.ExpiresAt != nil && in.ExpiresAt.Before(time.Now()) {
+		return nil, httpx.ValidationError("validade deve ser uma data futura")
+	}
+	coupon := models.Coupon{Code: code, Percent: in.Percent, MaxUses: in.MaxUses, ExpiresAt: in.ExpiresAt, Active: true}
+	if err := s.db.WithContext(ctx).Create(&coupon).Error; err != nil {
+		if isUniqueViolation(err) {
+			return nil, httpx.Conflict("já existe um cupom com este código")
+		}
+		return nil, httpx.Internal(err)
+	}
+	return &coupon, nil
+}
+
+func (s *CatalogService) SetCouponActive(ctx context.Context, id string, active bool) (*models.Coupon, error) {
+	res := s.db.WithContext(ctx).Model(&models.Coupon{}).Where("id = ?", id).Update("active", active)
+	if res.Error != nil {
+		return nil, httpx.Internal(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return nil, httpx.NotFound("cupom não encontrado")
+	}
+	var coupon models.Coupon
+	if err := s.db.WithContext(ctx).First(&coupon, "id = ?", id).Error; err != nil {
+		return nil, httpx.Internal(err)
+	}
+	return &coupon, nil
 }
 
 // FindCoupon returns nil (without error) when the coupon does not exist or is

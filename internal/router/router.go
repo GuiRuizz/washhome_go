@@ -154,6 +154,9 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	adminGroup.GET("/stats", h.AdminStats)
 	adminGroup.GET("/features", h.AdminFeatures)
 	adminGroup.PATCH("/features/:key", h.AdminUpdateFeature)
+	adminGroup.GET("/coupons", h.AdminCoupons)
+	adminGroup.POST("/coupons", h.AdminCreateCoupon)
+	adminGroup.PATCH("/coupons/:id", h.AdminUpdateCoupon)
 
 	// ---- Store: buyers (customers and Washers) ----
 	buyers := protected.Group("/store")

@@ -39,6 +39,15 @@ type CouponValidateRequest struct {
 	Code string `json:"code" binding:"required,max=40"`
 }
 
+// CouponInput creates a coupon (all fields) or switches one on/off (only Active).
+type CouponInput struct {
+	Code      string     `json:"code" binding:"omitempty,min=3,max=40"`
+	Percent   int        `json:"percent" binding:"omitempty,min=1,max=100"`
+	MaxUses   int        `json:"maxUses" binding:"gte=0"`
+	ExpiresAt *time.Time `json:"expiresAt"`
+	Active    *bool      `json:"active"`
+}
+
 type CouponResult struct {
 	Valid   bool    `json:"valid"`
 	Rate    float64 `json:"rate"`
