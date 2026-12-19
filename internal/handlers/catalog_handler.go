@@ -47,3 +47,42 @@ func (h *Handler) ValidateCoupon(c *gin.Context) {
 	}
 	httpx.OK(c, result)
 }
+
+func (h *Handler) AdminCoupons(c *gin.Context) {
+	coupons, err := h.catalog.ListCoupons(c.Request.Context())
+	if err != nil {
+		httpx.RespondError(c, err)
+		return
+	}
+	httpx.OK(c, coupons)
+}
+
+func (h *Handler) AdminCreateCoupon(c *gin.Context) {
+	var in dto.CouponInput
+	if !bindJSON(c, &in) {
+		return
+	}
+	coupon, err := h.catalog.CreateCoupon(c.Request.Context(), in)
+	if err != nil {
+		httpx.RespondError(c, err)
+		return
+	}
+	httpx.OK(c, coupon)
+}
+
+func (h *Handler) AdminUpdateCoupon(c *gin.Context) {
+	var in dto.CouponInput
+	if !bindJSON(c, &in) {
+		return
+	}
+	if in.Active == nil {
+		httpx.RespondError(c, httpx.BadRequest("informe active"))
+		return
+	}
+	coupon, err := h.catalog.SetCouponActive(c.Request.Context(), c.Param("id"), *in.Active)
+	if err != nil {
+		httpx.RespondError(c, err)
+		return
+	}
+	httpx.OK(c, coupon)
+}

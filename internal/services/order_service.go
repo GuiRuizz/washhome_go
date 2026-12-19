@@ -29,6 +29,8 @@ func NewOrderService(db *gorm.DB, payment *PaymentService, catalog *CatalogServi
 // Create calculates prices on the server and persists the order with its cars
 // (items) and their add-ons. Prices are in cents to avoid floating point
 // errors; the total is the sum of the items, minus the coupon.
+var errCouponExhausted = errors.New("coupon exhausted")
+
 func (s *OrderService) Create(ctx context.Context, customerID string, req dto.CreateOrderRequest) (*models.Order, error) {
 	if order := s.byIdempotencyKey(ctx, customerID, req.IdempotencyKey); order != nil {
 		return order, nil
@@ -88,7 +90,18 @@ func (s *OrderService) Create(ctx context.Context, customerID string, req dto.Cr
 			return nil, err
 		}
 		if coupon == nil {
-			return nil, httpx.ValidationError("cupom inválido")
+			return nil, httpx.ValidationError("Cupom inválido")
+		}
+		// One use per customer; a cancelled or expired order gives it back.
+		var used int64
+		if err := s.db.WithContext(ctx).Model(&models.Order{}).
+			Where("customer_id = ? AND coupon_code = ? AND status NOT IN ?", customerID, coupon.Code,
+				[]models.OrderStatus{models.OrderCancelled, models.OrderExpired}).
+			Count(&used).Error; err != nil {
+			return nil, httpx.Internal(err)
+		}
+		if used > 0 {
+			return nil, httpx.ValidationError("você já usou este cupom")
 		}
 		discountCents = int64(math.Round(float64(priceCents) * float64(coupon.Percent) / 100))
 	}
@@ -152,13 +165,21 @@ func (s *OrderService) Create(ctx context.Context, customerID string, req dto.Cr
 			}
 		}
 		if coupon != nil {
-			if err := tx.Model(&models.Coupon{}).Where("id = ?", coupon.ID).
-				Update("used_count", gorm.Expr("used_count + 1")).Error; err != nil {
-				return err
+			// Conditional, so two orders at once can't go past the coupon's limit.
+			res := tx.Model(&models.Coupon{}).Where("id = ? AND (max_uses = 0 OR used_count < max_uses)", coupon.ID).
+				Update("used_count", gorm.Expr("used_count + 1"))
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected == 0 {
+				return errCouponExhausted
 			}
 		}
 		return nil
 	})
+	if errors.Is(err, errCouponExhausted) {
+		return nil, httpx.ValidationError("cupom esgotado")
+	}
 	if err != nil {
 		if isUniqueViolation(err) {
 			// The same request arrived twice at once: answer with the one that won.

@@ -444,15 +444,15 @@ func TestAdminStats(t *testing.T) {
 		}, http.StatusCreated))["id"].(string)
 	}
 
-	// One completed order (10845 cents), one cancelled.
+	// One cancelled order, then one completed (10845 cents): cancelling gives the coupon back.
+	cancelled := newOrder()
+	do(t, handler, http.MethodPost, "/api/v1/orders/"+cancelled+"/cancel", customerToken, map[string]any{}, http.StatusOK)
 	completed := newOrder()
 	do(t, handler, http.MethodPost, "/api/v1/orders/"+completed+"/accept", providerToken, nil, http.StatusOK)
 	for i := 0; i < 3; i++ {
 		do(t, handler, http.MethodPost, "/api/v1/orders/"+completed+"/advance", providerToken, nil, http.StatusOK)
 	}
 	completeWithCode(t, handler, completed, customerToken, providerToken)
-	cancelled := newOrder()
-	do(t, handler, http.MethodPost, "/api/v1/orders/"+cancelled+"/cancel", customerToken, map[string]any{}, http.StatusOK)
 
 	stats := dataObject(t, do(t, handler, http.MethodGet, "/api/v1/admin/stats?groupBy=week", adminToken, nil, http.StatusOK))
 	totals := stats["totals"].(map[string]any)
