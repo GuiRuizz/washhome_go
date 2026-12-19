@@ -10,10 +10,20 @@ import (
 	"github.com/washhome/api/internal/models"
 )
 
-func toOrders(orders []models.Order) []dto.Order {
+// present converts an order for the caller: Washers see their share instead
+// of what the customer pays.
+func (h *Handler) present(c *gin.Context, order models.Order) dto.Order {
+	out := dto.FromOrder(order)
+	if middleware.CurrentRole(c) == models.RoleProvider {
+		out.ForWasher(order.TotalCents - h.payments.PlatformFee(order.TotalCents))
+	}
+	return out
+}
+
+func (h *Handler) toOrders(c *gin.Context, orders []models.Order) []dto.Order {
 	out := make([]dto.Order, 0, len(orders))
 	for _, order := range orders {
-		out = append(out, dto.FromOrder(order))
+		out = append(out, h.present(c, order))
 	}
 	return out
 }
@@ -37,7 +47,7 @@ func (h *Handler) ListOrders(c *gin.Context) {
 		httpx.RespondError(c, err)
 		return
 	}
-	httpx.Paginated(c, toOrders(orders), httpx.NewMeta(page, pageSize, total))
+	httpx.Paginated(c, h.toOrders(c, orders), httpx.NewMeta(page, pageSize, total))
 }
 
 func (h *Handler) AvailableOrders(c *gin.Context) {
@@ -47,7 +57,7 @@ func (h *Handler) AvailableOrders(c *gin.Context) {
 		httpx.RespondError(c, err)
 		return
 	}
-	httpx.Paginated(c, toOrders(orders), httpx.NewMeta(page, pageSize, total))
+	httpx.Paginated(c, h.toOrders(c, orders), httpx.NewMeta(page, pageSize, total))
 }
 
 func (h *Handler) GetOrder(c *gin.Context) {
@@ -76,7 +86,7 @@ func (h *Handler) CreateOrder(c *gin.Context) {
 		httpx.RespondError(c, err)
 		return
 	}
-	httpx.Created(c, dto.FromOrder(*order))
+	httpx.Created(c, h.present(c, *order))
 }
 
 func (h *Handler) CancelOrder(c *gin.Context) {
@@ -91,7 +101,7 @@ func (h *Handler) CancelOrder(c *gin.Context) {
 		httpx.RespondError(c, err)
 		return
 	}
-	httpx.OK(c, dto.FromOrder(*order))
+	httpx.OK(c, h.present(c, *order))
 }
 
 func (h *Handler) AcceptOrder(c *gin.Context) {
@@ -100,7 +110,7 @@ func (h *Handler) AcceptOrder(c *gin.Context) {
 		httpx.RespondError(c, err)
 		return
 	}
-	httpx.OK(c, dto.FromOrder(*order))
+	httpx.OK(c, h.present(c, *order))
 }
 
 func (h *Handler) AdvanceOrder(c *gin.Context) {
@@ -109,7 +119,7 @@ func (h *Handler) AdvanceOrder(c *gin.Context) {
 		httpx.RespondError(c, err)
 		return
 	}
-	httpx.OK(c, dto.FromOrder(*order))
+	httpx.OK(c, h.present(c, *order))
 }
 
 func (h *Handler) UpdateOrderStatus(c *gin.Context) {
@@ -122,7 +132,7 @@ func (h *Handler) UpdateOrderStatus(c *gin.Context) {
 		httpx.RespondError(c, err)
 		return
 	}
-	httpx.OK(c, dto.FromOrder(*order))
+	httpx.OK(c, h.present(c, *order))
 }
 
 func (h *Handler) UpdateOrderLocation(c *gin.Context) {
@@ -135,7 +145,7 @@ func (h *Handler) UpdateOrderLocation(c *gin.Context) {
 		httpx.RespondError(c, err)
 		return
 	}
-	httpx.OK(c, dto.FromOrder(*order))
+	httpx.OK(c, h.present(c, *order))
 }
 
 func (h *Handler) CreateReview(c *gin.Context) {

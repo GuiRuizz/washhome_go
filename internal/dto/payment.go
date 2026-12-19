@@ -28,7 +28,7 @@ type Payment struct {
 
 type CreatePaymentIntentRequest struct {
 	// Method overrides the order payment method when provided.
-	Method models.PaymentMethod `json:"method" binding:"omitempty,oneof=pix creditCard cash"`
+	Method models.PaymentMethod `json:"method" binding:"omitempty,oneof=pix creditCard"`
 }
 
 type PaymentIntentResponse struct {
@@ -41,7 +41,6 @@ type PaymentIntentResponse struct {
 type EarningsSummary struct {
 	TotalEarned      float64        `json:"totalEarned"`
 	TotalPending     float64        `json:"totalPending"`
-	TotalPlatformFee float64        `json:"totalPlatformFee"`
 	CompletedOrders  int64          `json:"completedOrders"`
 	Currency         string         `json:"currency"`
 	Payments         []EarningsItem `json:"payments"`
@@ -49,8 +48,6 @@ type EarningsSummary struct {
 
 type EarningsItem struct {
 	OrderID        string     `json:"orderId"`
-	Amount         float64    `json:"amount"`
-	PlatformFee    float64    `json:"platformFee"`
 	ProviderAmount float64    `json:"providerAmount"`
 	Status         string     `json:"status"`
 	CompletedAt    *time.Time `json:"completedAt,omitempty"`

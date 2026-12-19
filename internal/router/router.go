@@ -42,6 +42,7 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	h.SetStore(services.NewStoreService(db, store, payments))
 	h.SetWallet(services.NewWalletService(db, services.ManualPix{}))
 	h.SetFeatures(services.NewFeatureService(db))
+	h.SetGoals(services.NewGoalService(db))
 	feature := h.RequireFeature
 
 	r := gin.New()
@@ -134,6 +135,7 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	provider.PUT("/pix-key", h.SetPixKey)
 	provider.GET("/wallet", h.Wallet)
 	provider.GET("/wallet/preview", h.WalletPreview)
+	provider.GET("/goals", h.ProviderGoals)
 	provider.POST("/wallet/payouts", feature(models.FeatureWalletPayouts), h.RequestPayout)
 	provider.POST("/connect/onboarding", h.ProviderConnectOnboarding)
 	provider.GET("/orders", h.ListOrders)
@@ -157,6 +159,9 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	adminGroup.GET("/coupons", h.AdminCoupons)
 	adminGroup.POST("/coupons", h.AdminCreateCoupon)
 	adminGroup.PATCH("/coupons/:id", h.AdminUpdateCoupon)
+	adminGroup.GET("/goals", h.AdminGoals)
+	adminGroup.POST("/goals", h.AdminCreateGoal)
+	adminGroup.PUT("/goals/:id", h.AdminUpdateGoal)
 
 	// ---- Store: buyers (customers and Washers) ----
 	buyers := protected.Group("/store")

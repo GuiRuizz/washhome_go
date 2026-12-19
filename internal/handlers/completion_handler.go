@@ -15,7 +15,7 @@ const maxDisputeUploadBytes = 40 << 20
 
 // orderView adds the completion fields each role may see to an order response.
 func (h *Handler) orderView(c *gin.Context, order *models.Order) (dto.Order, error) {
-	out := dto.FromOrder(*order)
+	out := h.present(c, *order)
 	ctx := c.Request.Context()
 	switch middleware.CurrentRole(c) {
 	case models.RoleCustomer:

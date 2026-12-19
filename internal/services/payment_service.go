@@ -432,7 +432,7 @@ func (s *PaymentService) SettleOrder(ctx context.Context, order *models.Order) e
 	if order.CompletedAt != nil {
 		completedAt = *order.CompletedAt
 	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		credited, err := creditOrder(tx, *order.ProviderID, order.ID, amount, completedAt)
 		if err != nil || !credited {
 			return err
@@ -443,6 +443,14 @@ func (s *PaymentService) SettleOrder(ctx context.Context, order *models.Order) e
 		return tx.Model(&models.ProviderProfile{}).Where("user_id = ?", *order.ProviderID).
 			Update("total_earnings_cents", gorm.Expr("total_earnings_cents + ?", amount)).Error
 	})
+	if err != nil {
+		return err
+	}
+	// A payment that arrives after completion may complete an earnings goal.
+	if err := CheckGoals(ctx, s.db, *order.ProviderID, time.Now()); err != nil {
+		slog.Error("failed to check goals", "order_id", order.ID, "error", err)
+	}
+	return nil
 }
 
 // ---- Stripe Connect for providers ----

@@ -57,6 +57,10 @@ func Seed(db *gorm.DB, demo bool) error {
 		return err
 	}
 
+	if err := seedGoals(db); err != nil {
+		return err
+	}
+
 	if err := seedStore(db); err != nil {
 		return err
 	}
@@ -181,4 +185,24 @@ func findOrCreateDemoUser(db *gorm.DB, role models.Role, name, email, phone stri
 	}
 	slog.Info("demo account created", "email", email, "role", role)
 	return &user, nil
+}
+
+// seedGoals creates the starting Washer goals once; after that the admin owns them.
+func seedGoals(db *gorm.DB) error {
+	var n int64
+	if err := db.Model(&models.Goal{}).Count(&n).Error; err != nil || n > 0 {
+		return err
+	}
+	lv := func(target, bonusCents int64, level int) models.GoalLevel {
+		return models.GoalLevel{Level: level, Target: target, BonusCents: bonusCents}
+	}
+	goals := []models.Goal{
+		{Title: "Lavagens da semana", Metric: models.GoalWashes, Period: models.GoalWeekly, Active: true,
+			Levels: []models.GoalLevel{lv(20, 3000, 1), lv(50, 10000, 2), lv(100, 25000, 3)}},
+		{Title: "Lavagens do mês", Metric: models.GoalWashes, Period: models.GoalMonthly, Active: true,
+			Levels: []models.GoalLevel{lv(80, 10000, 1), lv(200, 30000, 2), lv(400, 70000, 3)}},
+		{Title: "Ganhos do mês", Metric: models.GoalEarnings, Period: models.GoalMonthly, Active: true,
+			Levels: []models.GoalLevel{lv(200000, 5000, 1), lv(500000, 15000, 2), lv(1000000, 40000, 3)}},
+	}
+	return db.Create(&goals).Error
 }
