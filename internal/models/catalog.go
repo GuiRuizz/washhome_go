@@ -7,6 +7,21 @@ import (
 	"gorm.io/gorm"
 )
 
+// VehicleMoto is the motorcycle vehicle type.
+const VehicleMoto = "moto"
+
+// carOnly lists the catalog entries that make no sense on a motorcycle
+// (interior, air conditioning, glass, seats).
+var carOnly = map[string]bool{"srv-completa": true, "add-ar": true, "add-vidros": true, "add-bancos": true}
+
+// CarOnly tells whether a service or add-on is refused for motorcycles.
+func CarOnly(catalogID string) bool { return carOnly[catalogID] }
+
+// FitsVehicle tells whether a service or add-on can be ordered for a vehicle type.
+func FitsVehicle(catalogID, vehicleType string) bool {
+	return vehicleType != VehicleMoto || !carOnly[catalogID]
+}
+
 // Service is a wash package from the catalog.
 type Service struct {
 	ID             string    `gorm:"type:varchar(60);primaryKey" json:"id"`
