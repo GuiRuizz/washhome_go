@@ -19,7 +19,7 @@ func (h *Handler) orderView(c *gin.Context, order *models.Order) (dto.Order, err
 	ctx := c.Request.Context()
 	switch middleware.CurrentRole(c) {
 	case models.RoleCustomer:
-		if order.Status == models.OrderWashing {
+		if order.Status == models.FinalStage(order.Kind) {
 			code, err := h.completion.EnsureCode(ctx, order)
 			if err != nil {
 				return out, err
@@ -27,7 +27,7 @@ func (h *Handler) orderView(c *gin.Context, order *models.Order) (dto.Order, err
 			out.CompletionCode = code
 		}
 	case models.RoleProvider, models.RoleAdmin:
-		if order.Status == models.OrderWashing {
+		if order.Status == models.FinalStage(order.Kind) {
 			left := models.MaxCompletionAttempts - order.CompletionAttempts
 			if left < 0 {
 				left = 0

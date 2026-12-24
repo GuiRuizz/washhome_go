@@ -19,6 +19,14 @@ const (
 	OrderCancelled OrderStatus = "cancelled"
 	// OrderExpired: an on-demand request nobody accepted (or paid) in time.
 	OrderExpired OrderStatus = "expired"
+
+	// Detail orders: the shop quotes, the customer pays, then the shop picks
+	// the car up, works on it at the shop and brings it back.
+	OrderQuoteRequested OrderStatus = "quoteRequested"
+	OrderQuoted         OrderStatus = "quoted"
+	OrderPickingUp      OrderStatus = "pickingUp"
+	OrderAtShop         OrderStatus = "atShop"
+	OrderDelivering     OrderStatus = "delivering"
 )
 
 type OrderKind string
@@ -26,6 +34,8 @@ type OrderKind string
 const (
 	OrderScheduled OrderKind = "scheduled"
 	OrderOnDemand  OrderKind = "on_demand"
+	// OrderDetail is quoted by the detail shop the customer chose.
+	OrderDetail OrderKind = "detail"
 )
 
 var orderProgression = []OrderStatus{
@@ -37,21 +47,48 @@ var orderProgression = []OrderStatus{
 	OrderCompleted,
 }
 
+// detailProgression is the happy path of a paid detail order.
+var detailProgression = []OrderStatus{
+	OrderAccepted,
+	OrderPickingUp,
+	OrderAtShop,
+	OrderDelivering,
+	OrderCompleted,
+}
+
+// Progression is the happy path of an order of this kind.
+func Progression(kind OrderKind) []OrderStatus {
+	if kind == OrderDetail {
+		return detailProgression
+	}
+	return orderProgression
+}
+
+// FinalStage is the status in which the Washer completes the order with the
+// customer's code: washing at the customer's, or bringing a detailed car back.
+func FinalStage(kind OrderKind) OrderStatus {
+	if kind == OrderDetail {
+		return OrderDelivering
+	}
+	return OrderWashing
+}
+
 // Valid reports whether s is a known order status.
 func (s OrderStatus) Valid() bool {
-	for _, v := range orderProgression {
+	for _, v := range append(append([]OrderStatus{}, orderProgression...), detailProgression...) {
 		if v == s {
 			return true
 		}
 	}
-	return s == OrderCancelled || s == OrderExpired
+	return s == OrderCancelled || s == OrderExpired || s == OrderQuoteRequested || s == OrderQuoted
 }
 
-// Next returns the next status in the happy path.
-func (s OrderStatus) Next() (OrderStatus, bool) {
-	for i, v := range orderProgression {
-		if v == s && i < len(orderProgression)-1 {
-			return orderProgression[i+1], true
+// Next returns the next status in the happy path of an order of this kind.
+func (s OrderStatus) Next(kind OrderKind) (OrderStatus, bool) {
+	steps := Progression(kind)
+	for i, v := range steps {
+		if v == s && i < len(steps)-1 {
+			return steps[i+1], true
 		}
 	}
 	return "", false
@@ -59,7 +96,8 @@ func (s OrderStatus) Next() (OrderStatus, bool) {
 
 func (s OrderStatus) IsActive() bool {
 	switch s {
-	case OrderRequested, OrderAccepted, OrderOnTheWay, OrderArrived, OrderWashing:
+	case OrderRequested, OrderAccepted, OrderOnTheWay, OrderArrived, OrderWashing,
+		OrderQuoteRequested, OrderQuoted, OrderPickingUp, OrderAtShop, OrderDelivering:
 		return true
 	default:
 		return false
@@ -118,6 +156,8 @@ type Order struct {
 	TotalCents         int64         `gorm:"not null" json:"totalCents"`
 	CouponCode         *string       `gorm:"size:40" json:"couponCode"`
 	Notes              string        `gorm:"size:500" json:"notes"`
+	// DetailServices are the shop's options the customer picked (detail only).
+	DetailServices []string `gorm:"type:text;serializer:json" json:"detailServices"`
 	ProviderLat        float64       `json:"providerLat"`
 	ProviderLng        float64       `json:"providerLng"`
 	AcceptedAt         *time.Time    `json:"acceptedAt"`
@@ -129,7 +169,14 @@ type Order struct {
 	// at the end of the service; the Washer needs it to complete the order.
 	CompletionCode     string    `gorm:"size:6" json:"-"`
 	CompletionAttempts int       `gorm:"not null;default:0" json:"-"`
-	CreatedAt          time.Time `json:"createdAt"`
+	// Detail orders: the shop chosen by the customer (its owner is ProviderID
+	// from the start), the quote and the customer's request to get the car back.
+	ShopID            *string    `gorm:"type:char(36);index" json:"shopId"`
+	QuoteNotes        string     `gorm:"size:1000" json:"quoteNotes"`
+	QuoteDays         int        `gorm:"not null;default:0" json:"quoteDays"`
+	QuotedAt          *time.Time `json:"quotedAt"`
+	ReturnRequestedAt *time.Time `json:"returnRequestedAt"`
+	CreatedAt         time.Time  `json:"createdAt"`
 	UpdatedAt          time.Time `json:"updatedAt"`
 
 	Vehicle  *Vehicle     `gorm:"foreignKey:VehicleID" json:"vehicle,omitempty"`
@@ -143,6 +190,7 @@ type Order struct {
 	Payment *Payment       `gorm:"foreignKey:OrderID" json:"payment,omitempty"`
 	Review  *Review        `gorm:"foreignKey:OrderID" json:"review,omitempty"`
 	Photos  []ServicePhoto `gorm:"foreignKey:OrderID" json:"photos,omitempty"`
+	Shop    *DetailShop    `gorm:"foreignKey:ShopID" json:"shop,omitempty"`
 }
 
 // MaxOrderItems is how many cars one order may have.

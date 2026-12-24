@@ -62,6 +62,16 @@ func (s *PaymentService) PlatformFee(totalCents int64) int64 {
 	return fee
 }
 
+// PriceFor is what the customer pays for the Washer to receive net: the fee
+// goes on top, so PlatformFee of it leaves the Washer net (give or take a cent).
+func (s *PaymentService) PriceFor(net int64) int64 {
+	pct := s.cfg.PlatformFeePercent
+	if pct <= 0 || pct >= 100 {
+		return net
+	}
+	return int64(math.Round(float64(net) * 100 / (100 - pct)))
+}
+
 // CreateIntent creates (or reuses) the payment for an order.
 func (s *PaymentService) CreateIntent(ctx context.Context, order *models.Order, method models.PaymentMethod) (*IntentResult, error) {
 	if method == "" {
@@ -72,6 +82,17 @@ func (s *PaymentService) CreateIntent(ctx context.Context, order *models.Order, 
 	}
 	if order.Status == models.OrderCompleted || order.Status == models.OrderCancelled {
 		return nil, httpx.Conflict("não é possível pagar um pedido finalizado")
+	}
+	// A detail order is paid to approve its quote, while the quote is valid.
+	if order.Kind == models.OrderDetail {
+		switch {
+		case order.Status == models.OrderQuoteRequested:
+			return nil, httpx.Conflict("aguarde o orçamento da loja")
+		case order.Status == models.OrderExpired:
+			return nil, httpx.Conflict("o orçamento venceu; peça um novo")
+		case order.Status == models.OrderQuoted && order.RespondBy != nil && !order.RespondBy.After(time.Now()):
+			return nil, httpx.Conflict("o orçamento venceu; peça um novo")
+		}
 	}
 
 	fee := s.PlatformFee(order.TotalCents)
@@ -210,7 +231,7 @@ func (s *PaymentService) ConfirmIntent(ctx context.Context, orderID string) (*In
 		return nil, httpx.Internal(err)
 	}
 	if status == models.PaymentPaid {
-		if err := startOnDemandClock(s.db.WithContext(ctx), orderID, time.Now()); err != nil {
+		if err := startPaidOrder(s.db.WithContext(ctx), orderID, time.Now()); err != nil {
 			return nil, httpx.Internal(err)
 		}
 	}
@@ -622,6 +643,8 @@ func applyIntent(tx *gorm.DB, pi *stripe.PaymentIntent) (string, error) {
 	if status == models.PaymentPaid && payment.PaidAt == nil {
 		updates["paid_at"] = time.Now()
 	}
+	// Read before Updates, which writes the new status into payment.
+	wasPaid := payment.Status == models.PaymentPaid
 	if err := tx.Model(&payment).Updates(updates).Error; err != nil {
 		return "", err
 	}
@@ -630,8 +653,8 @@ func applyIntent(tx *gorm.DB, pi *stripe.PaymentIntent) (string, error) {
 		return "", err
 	}
 	if status == models.PaymentPaid {
-		if payment.Status != models.PaymentPaid {
-			if err := startOnDemandClock(tx, payment.OrderID, time.Now()); err != nil {
+		if !wasPaid {
+			if err := startPaidOrder(tx, payment.OrderID, time.Now()); err != nil {
 				return "", err
 			}
 		}

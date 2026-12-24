@@ -43,7 +43,9 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	h.SetWallet(services.NewWalletService(db, services.ManualPix{}))
 	h.SetFeatures(services.NewFeatureService(db))
 	h.SetGoals(services.NewGoalService(db))
+	h.SetDetailShops(services.NewDetailShopService(db, cfg))
 	feature := h.RequireFeature
+	detailOn := feature(models.FeatureDetail)
 
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery(), middleware.RequestID(), middleware.CORS(cfg.CORSOrigins))
@@ -124,6 +126,9 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	customer.POST("/orders/:id/review", feature(models.FeatureReviews), h.CreateReview)
 	customer.POST("/orders/:id/payment-intent", h.CreatePaymentIntent)
 	customer.POST("/orders/:id/payment/confirm", h.ConfirmPayment)
+	customer.GET("/detail-shops", detailOn, h.DetailShops)
+	customer.POST("/orders/detail", detailOn, h.CreateDetailOrder)
+	customer.POST("/orders/:id/return", h.RequestOrderReturn)
 
 	// ---- Provider-only ----
 	provider := protected.Group("/provider")
@@ -140,6 +145,9 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	provider.POST("/connect/onboarding", h.ProviderConnectOnboarding)
 	provider.GET("/orders", h.ListOrders)
 	provider.GET("/orders/available", h.AvailableOrders)
+	provider.GET("/detail-shop", h.MyDetailShop)
+	provider.PUT("/detail-shop", detailOn, h.SaveMyDetailShop)
+	provider.PUT("/detail-shop/settings", detailOn, h.SaveMyDetailShopSettings)
 
 	providerOrders := protected.Group("/orders")
 	providerOrders.Use(middleware.RequireRole(models.RoleProvider))
@@ -149,6 +157,8 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	providerOrders.POST("/:id/location", h.UpdateOrderLocation)
 	providerOrders.POST("/:id/complete", h.CompleteOrder)
 	providerOrders.POST("/:id/completion-dispute", h.CreateCompletionDispute)
+	providerOrders.POST("/:id/quote", h.QuoteOrder)
+	providerOrders.POST("/:id/decline", h.DeclineOrder)
 
 	// ---- Admin-only ----
 	adminGroup := protected.Group("/admin")
@@ -162,6 +172,8 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	adminGroup.GET("/goals", h.AdminGoals)
 	adminGroup.POST("/goals", h.AdminCreateGoal)
 	adminGroup.PUT("/goals/:id", h.AdminUpdateGoal)
+	adminGroup.GET("/detail-shops", h.AdminDetailShops)
+	adminGroup.POST("/detail-shops/:id/review", h.AdminReviewDetailShop)
 
 	// ---- Store: buyers (customers and Washers) ----
 	buyers := protected.Group("/store")

@@ -134,6 +134,8 @@ automatically without overriding variables already present in the process.
 | `S3_BUCKET`                 | `washhome`                                | Created on startup when missing. |
 | `S3_REGION`                 | `us-east-1`                               | Use `auto` for Cloudflare R2. |
 | `PLATFORM_FEE_PERCENT`      | `15`                                      | Percentage kept by Wash Home per settled order. |
+| `DETAIL_CNAES`              | `4520005`                                 | CNAEs (main or secondary) a CNPJ needs to open a detail shop, comma separated. |
+| `BRASILAPI_URL`             | `https://brasilapi.com.br`                | CNPJ lookup for detail shops. |
 | `STRIPE_CONNECT_REFRESH_URL`| `FRONTEND_URL/provider/stripe/refresh`    | Stripe Connect onboarding refresh URL. |
 | `STRIPE_CONNECT_RETURN_URL` | `FRONTEND_URL/provider/stripe/return`     | Stripe Connect onboarding return URL. |
 | `FRONTEND_URL`              | `http://localhost:3000`                   | Used for generated links. |
@@ -149,8 +151,12 @@ automatically without overriding variables already present in the process.
 Migration runs automatically on startup via GORM `AutoMigrate`. The seed is
 idempotent and inserts:
 
-- **Services** – Lavagem Simples (R$ 40), Completa (R$ 70), Premium (R$ 110),
-  Detalhamento (R$ 250)
+- **Services** – Lavagem Simples (R$ 40), a Seco (R$ 50), Completa (R$ 70),
+  Premium (R$ 110). Detalhamento has no fixed price: detail shops quote it. Customers order detail in the
+  booking flow: it lists only the shops open at the pickup time (each shop sets its days
+  and hours) with a free driver (each pickup takes one for 2 hours), customers pick from the
+  shop's own options, and the catalog add-ons they pick are
+  quoted by the shop.
 - **Add-ons** – motor, ar-condicionado, vidros, bancos
 - **Vehicle multipliers** – hatch 1.0, sedan 1.15, suv 1.3, pickup 1.4, van 1.5
 - **Coupon** – `BEMVINDO10` (10%)
@@ -161,6 +167,9 @@ With `SEED_DEMO` (the default outside production) it also inserts:
 - **Demo accounts**
   - Customer: `demo@washhome.com` / `123456` (with a seeded vehicle and address)
   - Provider: `provider@washhome.com` / `123456`
+    (detail shop "Costa Detail": Mon–Fri 08:00–18:00, 1 driver)
+  - Provider 2: `provider2@washhome.com` / `123456` (detail shop "Brilho Express": Sat 08:00–12:00,
+    2 drivers). Saturday after 12:00 no shop is free, to see the empty list.
   - Admin: `admin@washhome.com` / `123456`
   - Sponsor: `sponsor@washhome.com` / `123456` (seller "AutoBrilho Distribuidora", 12% commission)
 - **Sample products** – 21: 16 from Wash Home and 5 from the demo sponsor (published, pending review and draft)

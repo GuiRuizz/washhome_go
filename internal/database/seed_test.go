@@ -46,8 +46,8 @@ func TestSeedWithoutDemo(t *testing.T) {
 	if n := count(t, db, &models.Seller{}); n != 1 {
 		t.Errorf("sellers = %d, want only Wash Home", n)
 	}
-	if n := count(t, db, &models.Service{}); n != 4 {
-		t.Errorf("services = %d, want 4", n)
+	if n := count(t, db, &models.Service{}); n != 5 { // 4 in the catalog plus the detail entry
+		t.Errorf("services = %d, want 5", n)
 	}
 	if count(t, db, &models.ProductCategory{}) == 0 {
 		t.Error("store categories were not seeded")

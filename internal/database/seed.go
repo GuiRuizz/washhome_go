@@ -3,6 +3,7 @@ package database
 import (
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/washhome/api/internal/models"
 	"github.com/washhome/api/internal/security"
@@ -16,7 +17,10 @@ func Seed(db *gorm.DB, demo bool) error {
 		{ID: "srv-simples", Name: "Lavagem Simples", Description: "Lavagem externa, rodas e secagem", DurationMin: 40, BasePriceCents: 4000, Icon: "sparkle", Active: true},
 		{ID: "srv-completa", Name: "Lavagem Completa", Description: "Externa + aspiração e limpeza interna", DurationMin: 70, BasePriceCents: 7000, Icon: "sparkle", Active: true},
 		{ID: "srv-premium", Name: "Lavagem Premium", Description: "Completa + cera líquida e hidratação de plásticos", DurationMin: 100, BasePriceCents: 11000, Icon: "sparkle", Active: true},
-		{ID: "srv-detalhamento", Name: "Detalhamento", Description: "Polimento leve, vitrificação rápida e higienização", DurationMin: 180, BasePriceCents: 25000, Icon: "sparkle", Active: true},
+		// Takes the catalog spot detail had: no water or hose needed at the address.
+		{ID: "srv-seco", Name: "Lavagem a Seco", Description: "Limpeza externa sem água com produto próprio e microfibra", DurationMin: 45, BasePriceCents: 5000, Icon: "sparkle", Active: true},
+		// Detail is quoted by a shop (see models.ServiceDetail), not sold here.
+		{ID: models.ServiceDetail, Name: "Detalhamento", Description: "Polimento, vitrificação e higienização na loja de detail", DurationMin: 180, BasePriceCents: 0, Icon: "sparkle", Active: false},
 	}
 	for i := range services {
 		s := services[i]
@@ -141,6 +145,48 @@ func seedDemoAccounts(db *gorm.DB) error {
 		return err
 	}
 
+	// Two approved demo detail shops with different hours, so the booking shows
+	// the list change with the pickup time: on weekdays Costa Detail, on
+	// Saturday mornings Brilho Express, and on Saturday afternoons none.
+	// The CNPJs have valid check digits but are not real companies.
+	now := time.Now()
+	costa := models.DetailShop{
+		UserID: providerUser.ID, CNPJ: "11222333000181", BrandName: "Costa Detail",
+		LegalName: "Rafael Costa Estética Automotiva LTDA", CNAE: "4520005",
+		Street: "Rua Domingos de Morais", Number: "1200", District: "Vila Mariana",
+		City: "São Paulo", State: "SP", Zip: "04010-100", Lat: -23.5925, Lng: -46.6370,
+		Status: models.DetailShopApproved, CheckedAt: now, ReviewedAt: &now,
+		OpenDays: "12345", OpensAt: "08:00", ClosesAt: "18:00", Drivers: 1,
+		Services: []string{"Polimento técnico", "Vitrificação de pintura", "Higienização interna", "Lavagem de motor"},
+	}
+	if err := seedDemoShop(db, costa); err != nil {
+		return err
+	}
+	brilhoUser, err := findOrCreateDemoUser(db, models.RoleProvider, "Bruna Lima", "provider2@washhome.com", "(11) 96666-5544")
+	if err != nil {
+		return err
+	}
+	brilhoProfile := models.ProviderProfile{
+		UserID: brilhoUser.ID, Bio: "Estética automotiva desde 2015.", Tools: "Loja própria · 2 motoristas",
+		Lat: -23.5670, Lng: -46.6910, IsAvailable: true, IsVerified: true,
+		PixKeyType: models.PixKeyEmail, PixKey: "provider2@washhome.com",
+	}
+	if err := db.FirstOrCreate(&brilhoProfile, "user_id = ?", brilhoUser.ID).Error; err != nil {
+		return err
+	}
+	brilho := models.DetailShop{
+		UserID: brilhoUser.ID, CNPJ: "77888999000181", BrandName: "Brilho Express",
+		LegalName: "Bruna Lima Estética Automotiva LTDA", CNAE: "4520005",
+		Street: "Rua dos Pinheiros", Number: "800", District: "Pinheiros",
+		City: "São Paulo", State: "SP", Zip: "05422-001", Lat: -23.5660, Lng: -46.6890,
+		Status: models.DetailShopApproved, CheckedAt: now, ReviewedAt: &now,
+		OpenDays: "6", OpensAt: "08:00", ClosesAt: "12:00", Drivers: 2,
+		Services: []string{"Polimento comercial", "Higienização de bancos", "Cristalização de vidros"},
+	}
+	if err := seedDemoShop(db, brilho); err != nil {
+		return err
+	}
+
 	vehicle := models.Vehicle{
 		UserID: customer.ID, Brand: "Honda", Model: "Civic", Color: "Prata",
 		Plate: "ABC-1234", Type: "sedan", IsPrimary: true,
@@ -185,6 +231,19 @@ func findOrCreateDemoUser(db *gorm.DB, role models.Role, name, email, phone stri
 	}
 	slog.Info("demo account created", "email", email, "role", role)
 	return &user, nil
+}
+
+// seedDemoShop creates a demo shop once. A shop seeded before shops had
+// options gets this one's options and hours; later changes are kept.
+func seedDemoShop(db *gorm.DB, shop models.DetailShop) error {
+	want := shop
+	if err := db.FirstOrCreate(&shop, "user_id = ?", shop.UserID).Error; err != nil {
+		return err
+	}
+	if len(shop.Services) > 0 {
+		return nil
+	}
+	return db.Model(&shop).Select("services", "open_days", "opens_at", "closes_at", "drivers").Updates(&want).Error
 }
 
 // seedGoals creates the starting Washer goals once; after that the admin owns them.

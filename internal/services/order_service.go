@@ -82,33 +82,11 @@ func (s *OrderService) Create(ctx context.Context, customerID string, req dto.Cr
 		priceCents += item.PriceCents
 	}
 
-	var coupon *models.Coupon
-	var discountCents int64
-	if strings.TrimSpace(req.CouponCode) != "" {
-		coupon, err = s.catalog.FindCoupon(ctx, req.CouponCode)
-		if err != nil {
-			return nil, err
-		}
-		if coupon == nil {
-			return nil, httpx.ValidationError("Cupom inválido")
-		}
-		// One use per customer; a cancelled or expired order gives it back.
-		var used int64
-		if err := s.db.WithContext(ctx).Model(&models.Order{}).
-			Where("customer_id = ? AND coupon_code = ? AND status NOT IN ?", customerID, coupon.Code,
-				[]models.OrderStatus{models.OrderCancelled, models.OrderExpired}).
-			Count(&used).Error; err != nil {
-			return nil, httpx.Internal(err)
-		}
-		if used > 0 {
-			return nil, httpx.ValidationError("você já usou este cupom")
-		}
-		discountCents = int64(math.Round(float64(priceCents) * float64(coupon.Percent) / 100))
+	coupon, err := s.couponFor(ctx, customerID, req.CouponCode)
+	if err != nil {
+		return nil, err
 	}
-	totalCents := priceCents - discountCents
-	if totalCents < 0 {
-		totalCents = 0
-	}
+	discountCents, totalCents := applyCoupon(priceCents, coupon)
 
 	// An on-demand order gets its real 5 minutes once paid (startOnDemandClock);
 	// until then this is how long the customer has to pay.
@@ -143,9 +121,48 @@ func (s *OrderService) Create(ctx context.Context, customerID string, req dto.Cr
 	if coupon != nil {
 		order.CouponCode = &coupon.Code
 	}
+	return s.insert(ctx, customerID, req.IdempotencyKey, &order, items, coupon)
+}
 
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(&order).Error; err != nil {
+// couponFor checks the coupon a customer typed (nil when none): valid, and
+// not used by them yet. A cancelled or expired order gives it back.
+func (s *OrderService) couponFor(ctx context.Context, customerID, code string) (*models.Coupon, error) {
+	if strings.TrimSpace(code) == "" {
+		return nil, nil
+	}
+	coupon, err := s.catalog.FindCoupon(ctx, code)
+	if err != nil {
+		return nil, err
+	}
+	if coupon == nil {
+		return nil, httpx.ValidationError("Cupom inválido")
+	}
+	var used int64
+	if err := s.db.WithContext(ctx).Model(&models.Order{}).
+		Where("customer_id = ? AND coupon_code = ? AND status NOT IN ?", customerID, coupon.Code,
+			[]models.OrderStatus{models.OrderCancelled, models.OrderExpired}).
+		Count(&used).Error; err != nil {
+		return nil, httpx.Internal(err)
+	}
+	if used > 0 {
+		return nil, httpx.ValidationError("você já usou este cupom")
+	}
+	return coupon, nil
+}
+
+// applyCoupon returns the discount and the total of a price.
+func applyCoupon(priceCents int64, coupon *models.Coupon) (discountCents, totalCents int64) {
+	if coupon != nil {
+		discountCents = int64(math.Round(float64(priceCents) * float64(coupon.Percent) / 100))
+	}
+	return discountCents, max(priceCents-discountCents, 0)
+}
+
+// insert saves a new order with its cars and their add-ons and takes one use
+// of its coupon, all or nothing.
+func (s *OrderService) insert(ctx context.Context, customerID, idempotencyKey string, order *models.Order, items []models.OrderItem, coupon *models.Coupon) (*models.Order, error) {
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(order).Error; err != nil {
 			return err
 		}
 		for i := range items {
@@ -183,7 +200,7 @@ func (s *OrderService) Create(ctx context.Context, customerID string, req dto.Cr
 	if err != nil {
 		if isUniqueViolation(err) {
 			// The same request arrived twice at once: answer with the one that won.
-			if order := s.byIdempotencyKey(ctx, customerID, req.IdempotencyKey); order != nil {
+			if order := s.byIdempotencyKey(ctx, customerID, idempotencyKey); order != nil {
 				return order, nil
 			}
 			return nil, httpx.Conflict("não foi possível gerar o pedido, tente novamente")
@@ -410,8 +427,11 @@ func (s *OrderService) Advance(ctx context.Context, providerID, orderID string) 
 	if err := ensureAssignedProvider(order, providerID); err != nil {
 		return nil, err
 	}
-	next, ok := order.Status.Next()
+	next, ok := order.Status.Next(order.Kind)
 	if !ok {
+		if order.Status.IsActive() {
+			return nil, httpx.Conflict("o pedido ainda não pode avançar")
+		}
 		return nil, httpx.Conflict("pedido já está no estado final")
 	}
 	if next == models.OrderCompleted {
@@ -437,7 +457,9 @@ func (s *OrderService) UpdateStatus(ctx context.Context, providerID, orderID str
 	if err := ensureAssignedProvider(order, providerID); err != nil {
 		return nil, err
 	}
-	if orderStatusIndex(target) <= orderStatusIndex(order.Status) {
+	// A detail order still being quoted or paid is out of the progression.
+	current := orderStatusIndex(order.Kind, order.Status)
+	if current < 0 || orderStatusIndex(order.Kind, target) <= current {
 		return nil, httpx.Conflict("o status deve avançar na sequência do atendimento")
 	}
 	// Completing goes through CompletionService (customer code or support review).
@@ -451,7 +473,7 @@ func (s *OrderService) applyStatus(ctx context.Context, order *models.Order, tar
 	now := time.Now()
 	updates := map[string]interface{}{"status": target}
 	switch target {
-	case models.OrderWashing:
+	case models.OrderWashing, models.OrderAtShop:
 		if order.StartedAt == nil {
 			updates["started_at"] = now
 		}
@@ -525,7 +547,16 @@ func (s *OrderService) Cancel(ctx context.Context, actorID string, role models.R
 	if !order.Status.IsActive() {
 		return nil, httpx.Conflict("pedido já está finalizado")
 	}
-	if role == models.RoleCustomer && order.Status != models.OrderRequested && order.Status != models.OrderAccepted {
+	switch {
+	case order.Kind == models.OrderDetail && role == models.RoleCustomer:
+		if orderStatusIndex(order.Kind, order.Status) > 0 {
+			return nil, httpx.Conflict("o carro já foi buscado e o pedido não pode mais ser cancelado; você pode pedir o carro de volta, sem reembolso")
+		}
+	case order.Kind == models.OrderDetail && role == models.RoleProvider:
+		if orderStatusIndex(order.Kind, order.Status) > 0 {
+			return nil, httpx.Conflict("o carro já foi buscado: conclua a devolução ao cliente")
+		}
+	case role == models.RoleCustomer && order.Status != models.OrderRequested && order.Status != models.OrderAccepted:
 		return nil, httpx.Conflict("não é possível cancelar após o prestador iniciar o deslocamento")
 	}
 
@@ -625,7 +656,8 @@ func (s *OrderService) withDetails(db *gorm.DB) *gorm.DB {
 		Preload("Provider.Provider").
 		Preload("Review").
 		Preload("Payment").
-		Preload("Photos", func(d *gorm.DB) *gorm.DB { return d.Order("created_at") })
+		Preload("Photos", func(d *gorm.DB) *gorm.DB { return d.Order("created_at") }).
+		Preload("Shop")
 }
 
 // acceptable narrows a query to orders a Washer may still accept at now:
@@ -658,12 +690,10 @@ func ensureAssignedProvider(order models.Order, providerID string) error {
 	return nil
 }
 
-func orderStatusIndex(status models.OrderStatus) int {
-	progression := []models.OrderStatus{
-		models.OrderRequested, models.OrderAccepted, models.OrderOnTheWay,
-		models.OrderArrived, models.OrderWashing, models.OrderCompleted,
-	}
-	for i, v := range progression {
+// orderStatusIndex is the position of status in the happy path of kind, or
+// -1 when it is not on it.
+func orderStatusIndex(kind models.OrderKind, status models.OrderStatus) int {
+	for i, v := range models.Progression(kind) {
 		if v == status {
 			return i
 		}

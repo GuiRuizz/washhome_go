@@ -95,7 +95,10 @@ func (s *CompletionService) loadAssigned(ctx context.Context, providerID, orderI
 	if err := ensureAssignedProvider(order, providerID); err != nil {
 		return nil, err
 	}
-	if order.Status != models.OrderWashing {
+	if order.Status != models.FinalStage(order.Kind) {
+		if order.Kind == models.OrderDetail {
+			return nil, httpx.Conflict("o carro precisa estar a caminho da devolução")
+		}
 		return nil, httpx.Conflict("o serviço precisa estar em andamento (lavando)")
 	}
 	return &order, nil
