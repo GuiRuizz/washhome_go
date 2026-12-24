@@ -175,6 +175,7 @@ func TestHealthAndPublicCatalog(t *testing.T) {
 	do(t, handler, http.MethodGet, "/readyz", "", nil, http.StatusOK)
 
 	catalog := dataObject(t, do(t, handler, http.MethodGet, "/api/v1/catalog", "", nil, http.StatusOK))
+	// Detail is quoted by the shops, so it is not in the fixed-price catalog.
 	if services, _ := catalog["services"].([]any); len(services) != 4 {
 		t.Fatalf("expected 4 seeded services, got %#v", catalog["services"])
 	}

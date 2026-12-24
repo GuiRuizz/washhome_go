@@ -128,5 +128,6 @@ func migrate(db *gorm.DB) error {
 		&models.RefreshToken{},
 		&models.PasswordResetToken{},
 		&models.FeatureFlag{},
+		&models.DetailShop{},
 	)
 }

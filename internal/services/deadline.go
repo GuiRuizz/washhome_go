@@ -24,6 +24,8 @@ const (
 	reasonNoReply     = "O Washer não respondeu no prazo."
 	reasonNoneOnTime  = "Nenhum Washer aceitou a tempo."
 	reasonNotPaidTime = "O pagamento não foi concluído a tempo."
+	reasonShopNoReply = "A loja não enviou o orçamento a tempo."
+	reasonQuoteLapsed = "O orçamento venceu sem ser aprovado."
 )
 
 // ScheduledRespondBy is the reply deadline of a scheduled order requested at
@@ -114,6 +116,35 @@ func (s *OrderService) ExpireOverdue(ctx context.Context, now time.Time) {
 		}
 		if err := s.payment.RefundOrder(ctx, o.ID); err != nil {
 			slog.Error("deadline job: refund", "order_id", o.ID, "error", err)
+		}
+	}
+
+	// Detail orders: the shop did not quote in time, or the quote lapsed unpaid.
+	var quotes []models.Order
+	if err := s.db.WithContext(ctx).Select("id", "status").
+		Where("kind = ? AND status IN ? AND respond_by < ?", models.OrderDetail,
+			[]models.OrderStatus{models.OrderQuoteRequested, models.OrderQuoted}, now).
+		Find(&quotes).Error; err != nil {
+		slog.Error("deadline job: list overdue quotes", "error", err)
+	}
+	for _, o := range quotes {
+		reason := reasonQuoteLapsed
+		if o.Status == models.OrderQuoteRequested {
+			reason = reasonShopNoReply
+		}
+		res := s.db.WithContext(ctx).Model(&models.Order{}).
+			Where("id = ? AND status = ? AND respond_by < ?", o.ID, o.Status, now).
+			Updates(map[string]interface{}{"status": models.OrderExpired, "cancelled_at": now, "cancellation_reason": reason})
+		if res.Error != nil {
+			slog.Error("deadline job: close quote", "order_id", o.ID, "error", res.Error)
+			continue
+		}
+		if res.RowsAffected == 0 {
+			continue // paid or closed meanwhile
+		}
+		// An open payment of a lapsed quote must not be paid later.
+		if err := s.payment.RefundOrder(ctx, o.ID); err != nil {
+			slog.Error("deadline job: refund quote", "order_id", o.ID, "error", err)
 		}
 	}
 

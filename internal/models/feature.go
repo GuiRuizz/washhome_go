@@ -24,6 +24,7 @@ const (
 	FeatureGoogleLogin   = "google_login"
 	FeaturePasswordReset = "password_reset"
 	FeatureWalletPayouts = "wallet_payouts"
+	FeatureDetail        = "detail"
 )
 
 // FeatureDef describes a feature an administrator can switch on and off.
@@ -46,6 +47,7 @@ var FeatureCatalog = []FeatureDef{
 	{FeatureGoogleLogin, "Login com Google", "Entrar e criar conta com a conta Google."},
 	{FeaturePasswordReset, "Esqueci a senha", "Redefinir a senha com um código por e-mail."},
 	{FeatureWalletPayouts, "Saques Pix", "Washers pedem o saque do saldo da carteira."},
+	{FeatureDetail, "Detail com orçamento", "Lojas de detail orçam, buscam e devolvem o carro do cliente."},
 }
 
 // FeatureFlag stores whether a feature is on for each platform. Missing rows

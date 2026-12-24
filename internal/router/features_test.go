@@ -36,7 +36,7 @@ func features(t *testing.T, h http.Handler, platform string) map[string]bool {
 func TestFeatureFlagsPerPlatform(t *testing.T) {
 	handler, _ := newTestServer(t)
 
-	if got := features(t, handler, "web"); !got["store"] || !got["service_3d"] || len(got) != 9 {
+	if got := features(t, handler, "web"); !got["store"] || !got["service_3d"] || !got["detail"] || len(got) != 10 {
 		t.Fatalf("every feature should start on: %#v", got)
 	}
 	do(t, handler, http.MethodGet, "/api/v1/features", "", nil, http.StatusBadRequest)
@@ -78,8 +78,8 @@ func TestFeatureFlagsPerPlatform(t *testing.T) {
 
 	// The admin list keeps the catalog order and the saved values.
 	list := dataArray(t, do(t, handler, http.MethodGet, "/api/v1/admin/features", admin, nil, http.StatusOK))
-	if len(list) != 9 {
-		t.Fatalf("admin list has %d features, want 9", len(list))
+	if len(list) != 10 {
+		t.Fatalf("admin list has %d features, want 10", len(list))
 	}
 	store := list[1].(map[string]any)
 	if store["key"] != "store" || store["web"] != false || store["app"] != false {

@@ -47,6 +47,12 @@ type Config struct {
 	// order. The rest is transferred to the provider's Stripe Connect account.
 	PlatformFeePercent float64
 
+	// DetailCNAEs are the activity codes (7 digits) a CNPJ needs, as main or
+	// secondary activity, to open a detail shop. BrasilAPIURL is where CNPJs
+	// are looked up (changed only by tests).
+	DetailCNAEs  []string
+	BrasilAPIURL string
+
 	FrontendURL  string
 	CORSOrigins  []string
 	LogLevel     string
@@ -91,6 +97,8 @@ func Load() (*Config, error) {
 		StripeConnectRefreshURL: getenv("STRIPE_CONNECT_REFRESH_URL", ""),
 		StripeConnectReturnURL:  getenv("STRIPE_CONNECT_RETURN_URL", ""),
 		PlatformFeePercent:      getFloat("PLATFORM_FEE_PERCENT", 15),
+		DetailCNAEs:             splitCSV(getenv("DETAIL_CNAES", "4520005")),
+		BrasilAPIURL:            strings.TrimRight(getenv("BRASILAPI_URL", "https://brasilapi.com.br"), "/"),
 		FrontendURL:             getenv("FRONTEND_URL", "http://localhost:3000"),
 		CORSOrigins:             splitCSV(getenv("CORS_ORIGINS", "*")),
 		LogLevel:                strings.ToLower(getenv("LOG_LEVEL", "info")),

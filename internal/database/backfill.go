@@ -32,6 +32,12 @@ func backfill(db *gorm.DB) error {
 		}
 	}
 
+	// Detail is no longer sold at a fixed price: shops quote it.
+	if err := db.Model(&models.Service{}).Where("id = ? AND active = ?", models.ServiceDetail, true).
+		Update("active", false).Error; err != nil {
+		return err
+	}
+
 	// Providers without a Pix key can't take work until they add one.
 	return db.Model(&models.ProviderProfile{}).
 		Where("is_available = ? AND (pix_key IS NULL OR pix_key = '')", true).

@@ -15,7 +15,10 @@ import (
 
 // Before/after photos are evidence for complaints: the customer may send
 // "before" photos until the wash starts, the assigned Washer "after" photos
-// while washing or once completed. They are never edited or deleted.
+// while washing or once completed. In a detail order the customer's photos
+// help the quote, and the shop records the car's state when it picks it up
+// ("before") and when it brings it back ("after"). They are never edited or
+// deleted.
 
 func servicePhotoKey(orderID, file string) string {
 	return "orders/" + orderID + "/" + file
@@ -26,10 +29,19 @@ func photoStage(order models.Order, userID string, role models.Role) (models.Pho
 	switch {
 	case role == models.RoleCustomer && order.CustomerID == userID:
 		switch order.Status {
-		case models.OrderRequested, models.OrderAccepted, models.OrderOnTheWay, models.OrderArrived:
+		case models.OrderRequested, models.OrderAccepted, models.OrderOnTheWay, models.OrderArrived,
+			models.OrderQuoteRequested, models.OrderQuoted:
 			return models.PhotoBefore, nil
 		}
 		return "", httpx.Conflict("as fotos de antes só podem ser enviadas até o início da lavagem")
+	case role == models.RoleProvider && order.ProviderID != nil && *order.ProviderID == userID && order.Kind == models.OrderDetail:
+		switch order.Status {
+		case models.OrderPickingUp, models.OrderAtShop:
+			return models.PhotoBefore, nil
+		case models.OrderDelivering, models.OrderCompleted:
+			return models.PhotoAfter, nil
+		}
+		return "", httpx.Conflict("as fotos da loja são enviadas na busca e na devolução do carro")
 	case role == models.RoleProvider && order.ProviderID != nil && *order.ProviderID == userID:
 		if order.Status == models.OrderWashing || order.Status == models.OrderCompleted {
 			return models.PhotoAfter, nil

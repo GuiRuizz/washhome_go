@@ -81,6 +81,7 @@ type Order struct {
 	CreatedAt          time.Time            `json:"createdAt"`
 	CouponCode         *string              `json:"couponCode,omitempty"`
 	Notes              string               `json:"notes,omitempty"`
+	DetailServices     []string             `json:"detailServices,omitempty"`
 	AcceptedAt         *time.Time           `json:"acceptedAt,omitempty"`
 	StartedAt          *time.Time           `json:"startedAt,omitempty"`
 	CompletedAt        *time.Time           `json:"completedAt,omitempty"`
@@ -99,6 +100,16 @@ type Order struct {
 	// Earnings is the Washer's share; only Washers get it, in place of the prices.
 	Earnings      float64 `json:"earnings,omitempty"`
 	EarningsCents int64   `json:"earningsCents,omitempty"`
+	// HasCoupon tells the Washer the customer's coupon lowers their share.
+	HasCoupon bool `json:"hasCoupon,omitempty"`
+
+	// Detail orders: the shop, its quote (valid until RespondBy while
+	// "quoted") and when the customer asked for the car back.
+	Shop              *DetailShopCard `json:"shop,omitempty"`
+	QuoteNotes        string          `json:"quoteNotes,omitempty"`
+	QuoteDays         int             `json:"quoteDays,omitempty"`
+	QuotedAt          *time.Time      `json:"quotedAt,omitempty"`
+	ReturnRequestedAt *time.Time      `json:"returnRequestedAt,omitempty"`
 }
 
 // ForWasher swaps what the customer pays (prices, coupon, payment) for the
@@ -106,6 +117,7 @@ type Order struct {
 func (o *Order) ForWasher(earningsCents int64) {
 	o.Price, o.Discount, o.Total = 0, 0, 0
 	o.PriceCents, o.DiscountCents, o.TotalCents = 0, 0, 0
+	o.HasCoupon = o.CouponCode != nil
 	o.CouponCode, o.Payment = nil, nil
 	for i := range o.Items {
 		o.Items[i].Price, o.Items[i].PriceCents = 0, 0
@@ -184,12 +196,21 @@ func FromOrder(o models.Order) Order {
 		CreatedAt:          o.CreatedAt,
 		CouponCode:         o.CouponCode,
 		Notes:              o.Notes,
+		DetailServices:     o.DetailServices,
 		AcceptedAt:         o.AcceptedAt,
 		StartedAt:          o.StartedAt,
 		CompletedAt:        o.CompletedAt,
 		CancelledAt:        o.CancelledAt,
 		CancellationReason: o.CancellationReason,
 		AddOns:             []OrderAddOn{},
+		QuoteNotes:         o.QuoteNotes,
+		QuoteDays:          o.QuoteDays,
+		QuotedAt:           o.QuotedAt,
+		ReturnRequestedAt:  o.ReturnRequestedAt,
+	}
+	if o.Shop != nil {
+		shop := FromDetailShopCard(*o.Shop)
+		out.Shop = &shop
 	}
 
 	for i, it := range o.Items {

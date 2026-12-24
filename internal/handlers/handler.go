@@ -25,6 +25,8 @@ type Handler struct {
 	wallet     *services.WalletService
 	features   *services.FeatureService
 	goals      *services.GoalService
+	// detailShops is set with SetDetailShops.
+	detailShops *services.DetailShopService
 }
 
 func (h *Handler) SetWallet(w *services.WalletService) { h.wallet = w }
