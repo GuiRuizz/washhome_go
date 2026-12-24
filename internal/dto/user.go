@@ -15,6 +15,7 @@ type User struct {
 	PhotoURL      string      `json:"photoUrl,omitempty"`
 	Role          models.Role `json:"role"`
 	EmailVerified bool        `json:"emailVerified"`
+	TutorialDone  bool        `json:"tutorialDone"`
 	CreatedAt     time.Time   `json:"createdAt"`
 	Provider      *Provider   `json:"provider,omitempty"`
 }
@@ -64,6 +65,7 @@ func FromUser(u models.User) User {
 		PhotoURL:      u.PhotoURL,
 		Role:          u.Role,
 		EmailVerified: u.EmailVerified,
+		TutorialDone:  u.TutorialDone,
 		CreatedAt:     u.CreatedAt,
 	}
 	if u.Provider != nil {

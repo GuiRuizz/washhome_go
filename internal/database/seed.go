@@ -48,6 +48,7 @@ func Seed(db *gorm.DB, demo bool) error {
 		{Type: "suv", Multiplier: 1.3},
 		{Type: "pickup", Multiplier: 1.4},
 		{Type: "van", Multiplier: 1.5},
+		{Type: models.VehicleMoto, Multiplier: 0.6},
 	}
 	for i := range multipliers {
 		m := multipliers[i]

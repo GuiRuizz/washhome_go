@@ -46,6 +46,7 @@ type User struct {
 	EmailVerified bool           `gorm:"not null;default:false" json:"emailVerified"`
 	Role          Role           `gorm:"size:20;not null;default:'customer';index" json:"role"`
 	Status        UserStatus     `gorm:"size:20;not null;default:'active'" json:"status"`
+	TutorialDone  bool           `gorm:"not null;default:false" json:"tutorialDone"`
 	CreatedAt     time.Time      `json:"createdAt"`
 	UpdatedAt     time.Time      `json:"updatedAt"`
 	DeletedAt     gorm.DeletedAt `gorm:"index" json:"-"`

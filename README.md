@@ -158,7 +158,9 @@ idempotent and inserts:
   shop's own options, and the catalog add-ons they pick are
   quoted by the shop.
 - **Add-ons** – motor, ar-condicionado, vidros, bancos
-- **Vehicle multipliers** – hatch 1.0, sedan 1.15, suv 1.3, pickup 1.4, van 1.5
+- **Vehicle multipliers** – hatch 1.0, sedan 1.15, suv 1.3, pickup 1.4, van 1.5, moto 0.6
+- **Motorcycles** – Lavagem Completa and the AC, glass and seat add-ons are car only (`carOnly` in the
+  catalog); orders for a moto with them get 422
 - **Coupon** – `BEMVINDO10` (10%)
 - **Store** – the Wash Home seller and 7 categories with subcategories
 
@@ -407,7 +409,8 @@ Auth routes are rate limited per IP (60 requests/minute).
 | Method | Path                               | Auth | Description |
 | ------ | ---------------------------------- | ---- | ----------- |
 | GET    | `/api/v1/users/me`                 | auth | Current user (includes provider profile when present). |
-| PATCH  | `/api/v1/users/me`                 | auth | Update name or phone. `photoUrl` still accepts an external URL. |
+| PATCH  | `/api/v1/users/me`                 | auth | Update name or phone. `photoUrl` still accepts an external URL. `tutorialDone: true` hides the tips shown after login. |
+| GET    | `/api/v1/tutorials`                | auth | How-to cards of the caller's role (customer or Washer; empty for the others). Becoming a Washer resets `tutorialDone`. |
 | PUT    | `/api/v1/users/me/photo`           | auth | Multipart `photo` (JPG/PNG/WebP up to 5 MB): replaces the profile photo and deletes the previous upload. |
 | DELETE | `/api/v1/users/me/photo`           | auth | Removes the profile photo. |
 | GET    | `/api/v1/media/avatars/:user/:file` | public | A profile photo. |
@@ -571,7 +574,7 @@ Notes:
 
 ### Vehicle types
 
-`hatch`, `sedan`, `suv`, `pickup`, `van` (validated on vehicle and address
+`hatch`, `sedan`, `suv`, `pickup`, `van`, `moto` (validated on vehicle and address
 payloads).
 
 ### Address kinds

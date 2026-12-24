@@ -49,6 +49,8 @@ type UpdateProfileRequest struct {
 	Name     *string `json:"name" binding:"omitempty,min=2,max=120"`
 	Phone    *string `json:"phone" binding:"omitempty,min=8,max=32"`
 	PhotoURL *string `json:"photoUrl" binding:"omitempty,url,max=500"`
+	// TutorialDone is set once the user closes the tips shown after login.
+	TutorialDone *bool `json:"tutorialDone"`
 }
 
 type BecomeProviderRequest struct {

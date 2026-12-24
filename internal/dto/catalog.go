@@ -15,13 +15,15 @@ type Service struct {
 	DurationMin int     `json:"durationMin"`
 	BasePrice   float64 `json:"basePrice"`
 	Icon        string  `json:"icon"`
+	CarOnly     bool    `json:"carOnly"`
 }
 
 type AddOn struct {
 	ID    string  `json:"id"`
 	Name  string  `json:"name"`
-	Price float64 `json:"price"`
-	Icon  string  `json:"icon"`
+	Price   float64 `json:"price"`
+	Icon    string  `json:"icon"`
+	CarOnly bool    `json:"carOnly"`
 }
 
 type CatalogResponse struct {
@@ -62,11 +64,12 @@ func FromService(s models.Service) Service {
 		DurationMin: s.DurationMin,
 		BasePrice:   CentsToReais(s.BasePriceCents),
 		Icon:        s.Icon,
+		CarOnly:     models.CarOnly(s.ID),
 	}
 }
 
 func FromAddOn(a models.AddOn) AddOn {
-	return AddOn{ID: a.ID, Name: a.Name, Price: CentsToReais(a.PriceCents), Icon: a.Icon}
+	return AddOn{ID: a.ID, Name: a.Name, Price: CentsToReais(a.PriceCents), Icon: a.Icon, CarOnly: models.CarOnly(a.ID)}
 }
 
 // ---- Vehicles ----
@@ -76,7 +79,7 @@ type VehicleRequest struct {
 	Model     string `json:"model" binding:"required,max=60"`
 	Color     string `json:"color" binding:"required,max=40"`
 	Plate     string `json:"plate" binding:"required,max=12"`
-	Type      string `json:"type" binding:"required,oneof=hatch sedan suv pickup van"`
+	Type      string `json:"type" binding:"required,oneof=hatch sedan suv pickup van moto"`
 	IsPrimary bool   `json:"isPrimary"`
 }
 

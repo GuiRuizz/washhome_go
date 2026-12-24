@@ -66,7 +66,7 @@ func (s *OrderService) CreateDetail(ctx context.Context, customerID string, req 
 			}
 			return nil, httpx.Internal(err)
 		}
-		addOns, err := s.detailAddOns(ctx, line.AddOnIDs)
+		addOns, err := s.detailAddOns(ctx, line.AddOnIDs, vehicle.Type)
 		if err != nil {
 			return nil, err
 		}
@@ -154,7 +154,7 @@ func pickShopServices(shop models.DetailShop, names []string) ([]string, error) 
 
 // detailAddOns snapshots the catalog add-ons asked for on a car, at no price:
 // the shop quotes them with the car.
-func (s *OrderService) detailAddOns(ctx context.Context, ids []string) ([]models.OrderAddOn, error) {
+func (s *OrderService) detailAddOns(ctx context.Context, ids []string, vehicleType string) ([]models.OrderAddOn, error) {
 	addOns := make([]models.OrderAddOn, 0, len(ids))
 	for _, id := range ids {
 		var addOn models.AddOn
@@ -163,6 +163,9 @@ func (s *OrderService) detailAddOns(ctx context.Context, ids []string) ([]models
 				return nil, httpx.NotFound("adicional não encontrado")
 			}
 			return nil, httpx.Internal(err)
+		}
+		if !models.FitsVehicle(addOn.ID, vehicleType) {
+			return nil, httpx.ValidationError(addOn.Name + " não é feita em moto")
 		}
 		for _, a := range addOns {
 			if a.AddOnID == id {

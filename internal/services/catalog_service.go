@@ -59,7 +59,7 @@ func (s *CatalogService) Multipliers(ctx context.Context) (map[string]float64, e
 	}
 	// Safe defaults mirroring the Flutter app.
 	defaults := map[string]float64{
-		"hatch": 1.0, "sedan": 1.15, "suv": 1.3, "pickup": 1.4, "van": 1.5,
+		"hatch": 1.0, "sedan": 1.15, "suv": 1.3, "pickup": 1.4, "van": 1.5, "moto": 0.6,
 	}
 	for k, v := range defaults {
 		if _, ok := out[k]; !ok {
