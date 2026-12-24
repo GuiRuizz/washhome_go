@@ -380,6 +380,9 @@ func (s *AuthService) UpdateProfile(ctx context.Context, userID string, req dto.
 	if req.PhotoURL != nil {
 		updates["photo_url"] = strings.TrimSpace(*req.PhotoURL)
 	}
+	if req.TutorialDone != nil {
+		updates["tutorial_done"] = *req.TutorialDone
+	}
 	if len(updates) > 0 {
 		result := s.db.WithContext(ctx).Model(&models.User{}).Where("id = ?", userID).Updates(updates)
 		if result.Error != nil {
@@ -408,7 +411,8 @@ func (s *AuthService) BecomeProvider(ctx context.Context, userID string, req dto
 
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if user.Role != models.RoleProvider {
-			if err := tx.Model(&user).Update("role", models.RoleProvider).Error; err != nil {
+			// tutorial_done goes back to false so the new Washer sees the Washer tips.
+			if err := tx.Model(&user).Updates(map[string]any{"role": models.RoleProvider, "tutorial_done": false}).Error; err != nil {
 				return err
 			}
 		}

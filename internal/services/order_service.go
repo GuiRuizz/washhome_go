@@ -244,6 +244,9 @@ func (s *OrderService) priceItems(ctx context.Context, customerID string, lines 
 			}
 			return nil, httpx.Internal(err)
 		}
+		if !models.FitsVehicle(service.ID, vehicle.Type) {
+			return nil, httpx.ValidationError(fmt.Sprintf("%s não é feita em moto", service.Name))
+		}
 		multiplier, ok := multipliers[vehicle.Type]
 		if !ok {
 			return nil, httpx.ValidationError("tipo de veículo inválido")
@@ -255,6 +258,11 @@ func (s *OrderService) priceItems(ctx context.Context, customerID string, lines 
 			}
 			if len(addOns) != len(uniqueStrings(line.AddOnIDs)) {
 				return nil, httpx.ValidationError("um ou mais adicionais são inválidos")
+			}
+			for _, addOn := range addOns {
+				if !models.FitsVehicle(addOn.ID, vehicle.Type) {
+					return nil, httpx.ValidationError(fmt.Sprintf("%s não é feita em moto", addOn.Name))
+				}
 			}
 		}
 		item := models.OrderItem{

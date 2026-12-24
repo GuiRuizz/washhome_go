@@ -93,6 +93,7 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	protected.GET("/users/me", h.Me)
 	protected.PATCH("/users/me", h.UpdateMe)
 	protected.POST("/users/me/become-provider", h.BecomeProvider)
+	protected.GET("/tutorials", h.Tutorials)
 	protected.PUT("/users/me/photo", h.UploadMyPhoto)
 	protected.DELETE("/users/me/photo", h.DeleteMyPhoto)
 
