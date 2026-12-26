@@ -421,7 +421,7 @@ Auth routes are rate limited per IP (60 requests/minute).
 | Method | Path                              | Auth | Description |
 | ------ | --------------------------------- | ---- | ----------- |
 | GET    | `/api/v1/vehicles`                | auth | List vehicles. |
-| POST   | `/api/v1/vehicles`                | auth | Create a vehicle. |
+| POST   | `/api/v1/vehicles`                | auth | Create a vehicle. `color` is the name shown to people; optional `colorHex` (`#rrggbb`) paints the 3D model. |
 | GET    | `/api/v1/vehicles/:id`            | auth | Get a vehicle. |
 | PUT    | `/api/v1/vehicles/:id`            | auth | Update a vehicle. |
 | DELETE | `/api/v1/vehicles/:id`            | auth | Delete a vehicle. |
