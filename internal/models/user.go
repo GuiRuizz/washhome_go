@@ -110,6 +110,7 @@ type Vehicle struct {
 	Brand     string         `gorm:"size:60;not null" json:"brand"`
 	Model     string         `gorm:"size:60;not null" json:"model"`
 	Color     string         `gorm:"size:40;not null" json:"color"`
+	ColorHex  string         `gorm:"size:7;not null;default:''" json:"colorHex"`
 	Plate     string         `gorm:"size:12;not null" json:"plate"`
 	Type      string         `gorm:"size:20;not null;default:'hatch'" json:"type"`
 	IsPrimary bool           `gorm:"not null;default:false" json:"isPrimary"`

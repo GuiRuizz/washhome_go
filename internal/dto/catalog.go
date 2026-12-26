@@ -78,6 +78,7 @@ type VehicleRequest struct {
 	Brand     string `json:"brand" binding:"required,max=60"`
 	Model     string `json:"model" binding:"required,max=60"`
 	Color     string `json:"color" binding:"required,max=40"`
+	ColorHex  string `json:"colorHex" binding:"omitempty,hexcolor,len=7"`
 	Plate     string `json:"plate" binding:"required,max=12"`
 	Type      string `json:"type" binding:"required,oneof=hatch sedan suv pickup van moto"`
 	IsPrimary bool   `json:"isPrimary"`
@@ -88,6 +89,7 @@ type Vehicle struct {
 	Brand     string    `json:"brand"`
 	Model     string    `json:"model"`
 	Color     string    `json:"color"`
+	ColorHex  string    `json:"colorHex"`
 	Plate     string    `json:"plate"`
 	Type      string    `json:"type"`
 	IsPrimary bool      `json:"isPrimary"`
@@ -100,6 +102,7 @@ func FromVehicle(v models.Vehicle) Vehicle {
 		Brand:     v.Brand,
 		Model:     v.Model,
 		Color:     v.Color,
+		ColorHex:  v.ColorHex,
 		Plate:     v.Plate,
 		Type:      v.Type,
 		IsPrimary: v.IsPrimary,
