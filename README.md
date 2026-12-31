@@ -346,6 +346,19 @@ max `100`).
 Common codes: `bad_request`, `validation_error`, `unauthorized`, `forbidden`,
 `not_found`, `conflict`, `rate_limited`, `stripe_error`, `internal_error`.
 
+### Languages
+
+The API answers in Portuguese by default and in English when `Accept-Language`
+prefers it (`en`, `en-US`...). It translates error messages, services, add-ons,
+seeded store categories, tutorials, wallet notes, cancellation reasons and the
+password recovery e-mail. Texts written by people (products, reviews, notes)
+stay as they were written, and error `code`s never change.
+
+Portuguese is the source, in the code and in the database;
+`internal/i18n/english.go` maps each text to English. A test fails when a new
+message has no English. The goal and store panels (`/admin/goals`,
+`/admin/store`, `/sponsor`) always get the stored text, because they edit it.
+
 ### Concurrency and idempotency
 
 - `POST /orders` and `POST /store/checkout` accept an `Idempotency-Key` header

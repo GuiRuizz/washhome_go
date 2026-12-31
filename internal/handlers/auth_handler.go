@@ -1,11 +1,11 @@
 package handlers
 
 import (
-	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/washhome/api/internal/dto"
 	"github.com/washhome/api/internal/httpx"
+	"github.com/washhome/api/internal/i18n"
 )
 
 func (h *Handler) Register(c *gin.Context) {
@@ -77,7 +77,7 @@ func (h *Handler) ForgotPassword(c *gin.Context) {
 	if !bindJSON(c, &req) {
 		return
 	}
-	code, err := h.auth.ForgotPassword(c.Request.Context(), req.Email)
+	code, err := h.auth.ForgotPassword(i18n.WithLanguage(c.Request.Context(), httpx.Language(c)), req.Email)
 	if err != nil {
 		httpx.RespondError(c, err)
 		return
@@ -100,5 +100,5 @@ func (h *Handler) ResetPassword(c *gin.Context) {
 		httpx.RespondError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": gin.H{"message": "senha redefinida com sucesso"}})
+	httpx.OK(c, gin.H{"message": "senha redefinida com sucesso"})
 }
