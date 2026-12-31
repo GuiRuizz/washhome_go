@@ -5,8 +5,10 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/washhome/api/internal/i18n"
 )
 
 // Error is an application error carrying an HTTP status and a stable code.
@@ -75,13 +77,37 @@ type ErrorResponse struct {
 	Error ErrorBody `json:"error"`
 }
 
+// Language is the one the client asked for in Accept-Language.
+func Language(c *gin.Context) string { return i18n.Match(c.GetHeader("Accept-Language")) }
+
+// translated is false where an administrator or a sponsor edits the stored
+// texts: a translation there would be saved over the original.
+func translated(c *gin.Context) bool {
+	path := c.FullPath()
+	for _, prefix := range []string{"/api/v1/admin/goals", "/api/v1/admin/store", "/api/v1/sponsor"} {
+		if strings.HasPrefix(path, prefix) {
+			return false
+		}
+	}
+	return true
+}
+
+func localize(c *gin.Context, data any) any {
+	c.Writer.Header().Add("Vary", "Accept-Language")
+	if !translated(c) {
+		return data
+	}
+	return i18n.Data(Language(c), data)
+}
+
 // RespondError writes err as a standard error envelope.
 func RespondError(c *gin.Context, err error) {
+	c.Writer.Header().Add("Vary", "Accept-Language")
 	var appErr *Error
 	if !errors.As(err, &appErr) {
 		slog.Error("unhandled error", "error", err, "path", c.FullPath())
 		c.AbortWithStatusJSON(http.StatusInternalServerError, ErrorResponse{
-			Error: ErrorBody{Code: "internal_error", Message: "erro interno do servidor"},
+			Error: ErrorBody{Code: "internal_error", Message: i18n.T(Language(c), "erro interno do servidor")},
 		})
 		return
 	}
@@ -89,12 +115,12 @@ func RespondError(c *gin.Context, err error) {
 		slog.Error("request failed", "status", appErr.Status, "code", appErr.Code, "error", appErr.Error(), "path", c.FullPath())
 	}
 	c.AbortWithStatusJSON(appErr.Status, ErrorResponse{
-		Error: ErrorBody{Code: appErr.Code, Message: appErr.Message},
+		Error: ErrorBody{Code: appErr.Code, Message: i18n.T(Language(c), appErr.Message)},
 	})
 }
 
 func Data(c *gin.Context, status int, data interface{}) {
-	c.JSON(status, gin.H{"data": data})
+	c.JSON(status, gin.H{"data": localize(c, data)})
 }
 
 func OK(c *gin.Context, data interface{}) {
@@ -117,7 +143,7 @@ type Meta struct {
 }
 
 func Paginated(c *gin.Context, data interface{}, meta Meta) {
-	c.JSON(http.StatusOK, gin.H{"data": data, "meta": meta})
+	c.JSON(http.StatusOK, gin.H{"data": localize(c, data), "meta": meta})
 }
 
 func NewMeta(page, pageSize int, total int64) Meta {

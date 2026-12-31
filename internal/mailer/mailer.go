@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/washhome/api/internal/i18n"
 )
 
 const resendURL = "https://api.resend.com/emails"
@@ -57,27 +59,28 @@ type message struct {
 
 // SendResetCode e-mails the password recovery code.
 func (m *Mailer) SendResetCode(ctx context.Context, to, name, code string, ttl time.Duration) error {
-	html, text, err := renderResetCode(name, code, ttl)
+	lang := i18n.FromContext(ctx)
+	html, text, err := renderResetCode(lang, name, code, ttl)
 	if err != nil {
 		return err
 	}
 	return m.send(ctx, message{
-		From: m.from, To: []string{to}, Subject: "Seu código para redefinir a senha", HTML: html, Text: text,
+		From: m.from, To: []string{to}, Subject: i18n.T(lang, "Seu código para redefinir a senha"), HTML: html, Text: text,
 		// Sent inside the e-mail, so it shows even if the website is down.
 		Attachments: []attachment{{Filename: "logo.png", Content: logo, ContentType: "image/png", ContentID: "logo"}},
 	})
 }
 
-func renderResetCode(name, code string, ttl time.Duration) (html, text string, err error) {
+func renderResetCode(lang, name, code string, ttl time.Duration) (html, text string, err error) {
 	first, _, _ := strings.Cut(strings.TrimSpace(name), " ")
-	validity := humanDuration(ttl)
+	validity := i18n.T(lang, humanDuration(ttl))
 	var buf bytes.Buffer
-	if err := resetCodeTemplate.Execute(&buf, map[string]string{"Name": first, "Code": code, "Validity": validity}); err != nil {
+	if err := resetCodeTemplate.Execute(&buf, map[string]any{"Lang": lang, "T": func(s string) string { return i18n.T(lang, s) }, "Name": first, "Code": code, "Validity": validity}); err != nil {
 		return "", "", err
 	}
-	text = fmt.Sprintf("Olá, %s!\n\nSeu código para redefinir a senha da Wash Home é: %s\n\n"+
+	text = fmt.Sprintf(i18n.T(lang, "Olá, %s!\n\nSeu código para redefinir a senha da Wash Home é: %s\n\n"+
 		"Ele vale por %s e só pode ser usado uma vez. Não compartilhe este código com ninguém.\n\n"+
-		"Se você não pediu a troca, ignore este e-mail: sua senha continua a mesma.\n", first, code, validity)
+		"Se você não pediu a troca, ignore este e-mail: sua senha continua a mesma.\n"), first, code, validity)
 	return buf.String(), text, nil
 }
 
