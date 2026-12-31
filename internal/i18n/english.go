@@ -107,6 +107,8 @@ var english = map[string]string{
 	"CEP inválido":                        "invalid CEP (postal code)",
 	"não foi possível consultar o CEP":    "the CEP (postal code) could not be looked up",
 	"resposta inválida do serviço de CEP": "invalid answer from the CEP (postal code) service",
+	"busca de endereço inválida":          "invalid address search",
+	"não foi possível buscar o endereço; preencha os campos": "the address could not be searched; fill in the fields",
 	"CEP não encontrado":                  "CEP (postal code) not found",
 
 	// ---- Coupons ----

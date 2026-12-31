@@ -53,6 +53,11 @@ type Config struct {
 	DetailCNAEs  []string
 	BrasilAPIURL string
 
+	// GoogleMapsAPIKey searches addresses outside Brazil (Places API); empty
+	// turns the search off. Secret: only the API uses it.
+	GoogleMapsAPIKey string
+	GooglePlacesURL  string
+
 	FrontendURL  string
 	CORSOrigins  []string
 	LogLevel     string
@@ -101,6 +106,8 @@ func Load() (*Config, error) {
 		PlatformFeePercent:      getFloat("PLATFORM_FEE_PERCENT", 15),
 		DetailCNAEs:             splitCSV(getenv("DETAIL_CNAES", "4520005")),
 		BrasilAPIURL:            strings.TrimRight(getenv("BRASILAPI_URL", "https://brasilapi.com.br"), "/"),
+		GoogleMapsAPIKey:        getenv("GOOGLE_MAPS_API_KEY", ""),
+		GooglePlacesURL:         strings.TrimRight(getenv("GOOGLE_PLACES_URL", "https://places.googleapis.com"), "/"),
 		FrontendURL:             getenv("FRONTEND_URL", "http://localhost:3000"),
 		CORSOrigins:             splitCSV(getenv("CORS_ORIGINS", "*")),
 		LogLevel:                strings.ToLower(getenv("LOG_LEVEL", "info")),

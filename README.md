@@ -125,6 +125,7 @@ automatically without overriding variables already present in the process.
 | `RESEND_API_KEY`            | _(empty)_                                 | Enables e-mails when set. |
 | `EMAIL_FROM`                | _(empty)_                                 | Sender, such as `Wash Home <no-reply@example.com>`. Required with `RESEND_API_KEY`. |
 | `GOOGLE_CLIENT_IDS`         | _(empty)_                                 | Comma-separated allowed Google OAuth client IDs. |
+| `GOOGLE_MAPS_API_KEY`       | _(empty)_                                 | Places API (New) key: address search outside Brazil. Empty turns it off. |
 | `STRIPE_SECRET_KEY`         | _(empty)_                                 | Enables Stripe when set. |
 | `STRIPE_PUBLISHABLE_KEY`    | _(empty)_                                 | Returned by `GET /api/v1/config`. |
 | `STRIPE_WEBHOOK_SECRET`     | _(empty)_                                 | Required to validate webhooks. |
@@ -457,6 +458,8 @@ Auth routes are rate limited per IP (60 requests/minute).
 | PUT    | `/api/v1/addresses/:id`  | auth | Update an address. |
 | DELETE | `/api/v1/addresses/:id`  | auth | Delete an address. |
 | GET    | `/api/v1/cep/:cep`       | auth | Look up a Brazilian CEP via ViaCEP. |
+| GET    | `/api/v1/places`         | auth | Address suggestions abroad (`country`, `q`, `kind=postal_code\|address`, `session`). Empty without a Google key. |
+| GET    | `/api/v1/places/:id`     | auth | The picked suggestion split into the address fields. |
 
 ### Orders
 

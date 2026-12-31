@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/washhome/api/internal/config"
 	"github.com/washhome/api/internal/dto"
 	"github.com/washhome/api/internal/httpx"
 	"github.com/washhome/api/internal/models"
@@ -21,10 +22,11 @@ import (
 type AddressService struct {
 	db     *gorm.DB
 	client *http.Client
+	cfg    *config.Config
 }
 
-func NewAddressService(db *gorm.DB) *AddressService {
-	return &AddressService{db: db, client: &http.Client{Timeout: 6 * time.Second}}
+func NewAddressService(db *gorm.DB, cfg *config.Config) *AddressService {
+	return &AddressService{db: db, client: &http.Client{Timeout: 6 * time.Second}, cfg: cfg}
 }
 
 func (s *AddressService) List(ctx context.Context, userID string) ([]models.Address, error) {

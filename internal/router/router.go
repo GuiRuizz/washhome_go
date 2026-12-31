@@ -32,7 +32,7 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	}
 	authService := services.NewAuthService(db, cfg, tokens, mail)
 	vehicles := services.NewVehicleService(db)
-	addresses := services.NewAddressService(db)
+	addresses := services.NewAddressService(db, cfg)
 	orders := services.NewOrderService(db, payments, catalog)
 	providers := services.NewProviderService(db)
 	admin := services.NewAdminService(db, cfg)
@@ -112,6 +112,10 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	protected.PUT("/addresses/:id", h.UpdateAddress)
 	protected.DELETE("/addresses/:id", h.DeleteAddress)
 	protected.GET("/cep/:cep", h.LookupCEP)
+	// Each search can be billed by Google.
+	places := protected.Group("/places", middleware.RateLimit(120))
+	places.GET("", h.SuggestPlaces)
+	places.GET("/:id", h.Place)
 
 	protected.GET("/orders", h.ListOrders)
 	protected.GET("/orders/:id", h.GetOrder)

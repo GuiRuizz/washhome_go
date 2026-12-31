@@ -777,6 +777,49 @@
           "response": []
         },
         {
+          "name": "Buscar endereco no exterior (Google)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/places?country=US&kind=postal_code&q=33139",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "places"
+              ],
+              "query": [
+                {
+                  "key": "country",
+                  "value": "US"
+                },
+                {
+                  "key": "kind",
+                  "value": "postal_code"
+                },
+                {
+                  "key": "q",
+                  "value": "33139"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
           "name": "Remover endereco",
           "request": {
             "method": "DELETE",

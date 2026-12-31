@@ -162,6 +162,32 @@ type Address struct {
 	CreatedAt        time.Time `json:"createdAt"`
 }
 
+// PlaceSuggestRequest is what the customer typed so far. Session groups the
+// searches of one address, for Google's billing.
+type PlaceSuggestRequest struct {
+	Country string `form:"country" binding:"required,len=2"`
+	Query   string `form:"q" binding:"required,min=3,max=120"`
+	Kind    string `form:"kind" binding:"required,oneof=postal_code address"`
+	Session string `form:"session" binding:"max=36"`
+}
+
+type PlaceSuggestion struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+}
+
+// Place fills the address form; fields the place does not have are empty.
+type Place struct {
+	Street   string  `json:"street"`
+	Number   string  `json:"number"`
+	District string  `json:"district"`
+	City     string  `json:"city"`
+	State    string  `json:"state"`
+	Zip      string  `json:"zip"`
+	Lat      float64 `json:"lat"`
+	Lng      float64 `json:"lng"`
+}
+
 type CepInfo struct {
 	Street   string `json:"street"`
 	District string `json:"district"`
