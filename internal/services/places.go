@@ -106,16 +106,22 @@ func splitAddress(components []placeComponent) dto.Place {
 	parts := map[string]string{}
 	for _, c := range components {
 		for _, t := range c.Types {
-			if parts[t] == "" {
+			// Japan sends the name of the building before its number, both as premise.
+			if parts[t] == "" || t == "premise" {
 				parts[t] = c.Text
 			}
 		}
 	}
+	// New York's boroughs come without a locality, only with their county.
+	borough := ""
+	if parts["administrative_area_level_2"] != "" {
+		borough = parts["sublocality_level_1"]
+	}
 	place := dto.Place{
 		Street:   parts["route"],
 		Number:   cmp.Or(parts["street_number"], parts["premise"]),
-		District: cmp.Or(parts["sublocality_level_1"], parts["sublocality"], parts["neighborhood"]),
-		City:     cmp.Or(parts["locality"], parts["postal_town"], parts["administrative_area_level_2"], parts["administrative_area_level_1"]),
+		District: cmp.Or(parts["sublocality_level_1"], parts["neighborhood"]),
+		City:     cmp.Or(parts["locality"], parts["postal_town"], borough, parts["administrative_area_level_2"], parts["administrative_area_level_1"]),
 		State:    cmp.Or(parts["administrative_area_level_1"], parts["administrative_area_level_2"]),
 		Zip:      parts["postal_code"],
 	}
