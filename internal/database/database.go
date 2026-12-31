@@ -73,6 +73,9 @@ func Open(cfg *config.Config) (*gorm.DB, error) {
 	if err := ensureFeatureFlags(db); err != nil {
 		return nil, fmt.Errorf("feature flags: %w", err)
 	}
+	if err := ensureCountries(db); err != nil {
+		return nil, fmt.Errorf("countries: %w", err)
+	}
 
 	if cfg.SeedDatabase {
 		if err := Seed(db, cfg.SeedDemo, cfg.DemoPassword); err != nil {
@@ -102,6 +105,8 @@ func migrate(db *gorm.DB) error {
 		&models.AddOn{},
 		&models.Coupon{},
 		&models.VehicleMultiplier{},
+		&models.Country{},
+		&models.PriceChange{},
 		&models.Order{},
 		&models.OrderItem{},
 		&models.OrderAddOn{},

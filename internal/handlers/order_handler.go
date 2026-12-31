@@ -89,6 +89,19 @@ func (h *Handler) CreateOrder(c *gin.Context) {
 	httpx.Created(c, h.present(c, *order))
 }
 
+// QuoteOrderPrice prices an order in the country of its address, without creating it.
+func (h *Handler) QuoteOrderPrice(c *gin.Context) {
+	var req dto.OrderQuoteRequest
+	if !bindJSON(c, &req) {
+		return
+	}
+	if req.CouponCode != "" && !h.featureOn(c, models.FeatureCoupons) {
+		return
+	}
+	quote, err := h.orders.Quote(c.Request.Context(), middleware.CurrentUserID(c), req)
+	respond(c, quote, err)
+}
+
 func (h *Handler) CancelOrder(c *gin.Context) {
 	var req dto.CancelOrderRequest
 	if c.Request.ContentLength > 0 {

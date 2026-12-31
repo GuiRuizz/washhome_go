@@ -16,6 +16,9 @@ type Service struct {
 	BasePrice   float64 `json:"basePrice"`
 	Icon        string  `json:"icon"`
 	CarOnly     bool    `json:"carOnly"`
+	// Prices is what the wash costs for each vehicle type, in the catalog
+	// currency's minor unit. BasePrice is only for older apps, in BRL.
+	Prices map[string]int64 `json:"prices,omitempty"`
 }
 
 type AddOn struct {
@@ -24,12 +27,22 @@ type AddOn struct {
 	Price   float64 `json:"price"`
 	Icon    string  `json:"icon"`
 	CarOnly bool    `json:"carOnly"`
+	// PriceCents is in the catalog currency's minor unit; Price is BRL.
+	PriceCents int64 `json:"priceCents"`
 }
 
 type CatalogResponse struct {
+	Country            string             `json:"country"`
+	Currency           string             `json:"currency"`
 	Services           []Service          `json:"services"`
 	AddOns             []AddOn            `json:"addOns"`
 	VehicleMultipliers map[string]float64 `json:"vehicleMultipliers"`
+}
+
+// Country is one where washes can be ordered.
+type Country struct {
+	Code     string `json:"code"`
+	Currency string `json:"currency"`
 }
 
 type TimeSlot struct {
@@ -118,10 +131,12 @@ type AddressRequest struct {
 	Street           string  `json:"street" binding:"required,max=160"`
 	Number           string  `json:"number" binding:"required,max=20"`
 	Complement       string  `json:"complement" binding:"omitempty,max=80"`
-	District         string  `json:"district" binding:"required,max=80"`
+	District         string  `json:"district" binding:"omitempty,max=80"`
 	City             string  `json:"city" binding:"required,max=80"`
-	State            string  `json:"state" binding:"required,len=2"`
-	Zip              string  `json:"zip" binding:"required"`
+	State            string  `json:"state" binding:"required,max=60"`
+	Zip              string  `json:"zip" binding:"required,max=12"`
+	// Country is an ISO 3166 code (default BR).
+	Country          string  `json:"country" binding:"omitempty,len=2"`
 	Lat              float64 `json:"lat" binding:"gte=-90,lte=90"`
 	Lng              float64 `json:"lng" binding:"gte=-180,lte=180"`
 	Notes            string  `json:"notes" binding:"omitempty,max=255"`
@@ -139,11 +154,38 @@ type Address struct {
 	City             string    `json:"city"`
 	State            string    `json:"state"`
 	Zip              string    `json:"zip"`
+	Country          string    `json:"country"`
 	Lat              float64   `json:"lat"`
 	Lng              float64   `json:"lng"`
 	Notes            string    `json:"notes,omitempty"`
 	HasWaterAndPower bool      `json:"hasWaterAndPower"`
 	CreatedAt        time.Time `json:"createdAt"`
+}
+
+// PlaceSuggestRequest is what the customer typed so far. Session groups the
+// searches of one address, for Google's billing.
+type PlaceSuggestRequest struct {
+	Country string `form:"country" binding:"required,len=2"`
+	Query   string `form:"q" binding:"required,min=3,max=120"`
+	Kind    string `form:"kind" binding:"required,oneof=postal_code address"`
+	Session string `form:"session" binding:"max=36"`
+}
+
+type PlaceSuggestion struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+}
+
+// Place fills the address form; fields the place does not have are empty.
+type Place struct {
+	Street   string  `json:"street"`
+	Number   string  `json:"number"`
+	District string  `json:"district"`
+	City     string  `json:"city"`
+	State    string  `json:"state"`
+	Zip      string  `json:"zip"`
+	Lat      float64 `json:"lat"`
+	Lng      float64 `json:"lng"`
 }
 
 type CepInfo struct {
@@ -166,6 +208,7 @@ func FromAddress(a models.Address) Address {
 		City:             a.City,
 		State:            a.State,
 		Zip:              a.Zip,
+		Country:          a.Country,
 		Lat:              a.Lat,
 		Lng:              a.Lng,
 		Notes:            a.Notes,

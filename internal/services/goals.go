@@ -44,12 +44,13 @@ func NewGoalService(db *gorm.DB) *GoalService { return &GoalService{db: db} }
 
 // goalProgress is what the Washer did in [start, now): completed orders, or
 // the share of those orders already credited to the wallet (an unpaid order
-// counts only once its payment arrives, like "Ganho total").
+// counts only once its payment arrives, like "Ganho total"). Goals pay in BRL,
+// so only orders in Brazil count.
 func goalProgress(tx *gorm.DB, providerID string, metric models.GoalMetric, start time.Time) (int64, error) {
 	var n int64
-	q := tx.Model(&models.Order{}).Where("orders.provider_id = ? AND orders.status = ? AND orders.completed_at >= ?", providerID, models.OrderCompleted, start.UTC())
+	q := tx.Model(&models.Order{}).Where("orders.country = ? AND orders.provider_id = ? AND orders.status = ? AND orders.completed_at >= ?", models.BaseCountry, providerID, models.OrderCompleted, start.UTC())
 	if metric == models.GoalEarnings {
-		err := q.Joins("JOIN wallet_entries ON wallet_entries.order_id = orders.id AND wallet_entries.kind = ?", models.EntryServiceCredit).
+		err := q.Joins("JOIN wallet_entries ON wallet_entries.order_id = orders.id AND wallet_entries.kind = ? AND wallet_entries.currency = ?", models.EntryServiceCredit, models.BaseCurrency).
 			Select("COALESCE(SUM(wallet_entries.amount_cents), 0)").Scan(&n).Error
 		return n, err
 	}
@@ -105,6 +106,13 @@ func (s *GoalService) ForProvider(ctx context.Context, providerID string) (*dto.
 	var goals []models.Goal
 	if err := db.Preload("Levels").Where("active = ?", true).Order("created_at").Find(&goals).Error; err != nil {
 		return nil, httpx.Internal(err)
+	}
+	var abroad int64
+	if err := db.Model(&models.ProviderProfile{}).Where("user_id = ? AND country <> ?", providerID, models.BaseCountry).Count(&abroad).Error; err != nil {
+		return nil, httpx.Internal(err)
+	}
+	if abroad > 0 {
+		goals = nil
 	}
 	out := &dto.ProviderGoals{Goals: make([]dto.ProviderGoal, 0, len(goals))}
 	for _, g := range goals {

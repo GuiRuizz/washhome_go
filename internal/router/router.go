@@ -32,7 +32,7 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	}
 	authService := services.NewAuthService(db, cfg, tokens, mail)
 	vehicles := services.NewVehicleService(db)
-	addresses := services.NewAddressService(db)
+	addresses := services.NewAddressService(db, cfg)
 	orders := services.NewOrderService(db, payments, catalog)
 	providers := services.NewProviderService(db)
 	admin := services.NewAdminService(db, cfg)
@@ -43,6 +43,7 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	h.SetWallet(services.NewWalletService(db, services.ManualPix{}))
 	h.SetFeatures(services.NewFeatureService(db))
 	h.SetGoals(services.NewGoalService(db))
+	h.SetPricing(services.NewPricingService(db, catalog, payments))
 	h.SetDetailShops(services.NewDetailShopService(db, cfg))
 	feature := h.RequireFeature
 	detailOn := feature(models.FeatureDetail)
@@ -61,6 +62,7 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	api.GET("/config", h.StripeConfig)
 	api.GET("/features", h.Features)
 	api.GET("/catalog", h.Catalog)
+	api.GET("/countries", h.Countries)
 	api.GET("/catalog/time-slots", h.TimeSlots)
 	api.POST("/catalog/coupons/validate", feature(models.FeatureCoupons), h.ValidateCoupon)
 	api.GET("/providers", h.ListProviders)
@@ -110,6 +112,10 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	protected.PUT("/addresses/:id", h.UpdateAddress)
 	protected.DELETE("/addresses/:id", h.DeleteAddress)
 	protected.GET("/cep/:cep", h.LookupCEP)
+	// Each search can be billed by Google.
+	places := protected.Group("/places", middleware.RateLimit(120))
+	places.GET("", h.SuggestPlaces)
+	places.GET("/:id", h.Place)
 
 	protected.GET("/orders", h.ListOrders)
 	protected.GET("/orders/:id", h.GetOrder)
@@ -124,6 +130,7 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	customer := protected.Group("")
 	customer.Use(middleware.RequireRole(models.RoleCustomer))
 	customer.POST("/orders", feature(models.FeatureBooking), h.CreateOrder)
+	customer.POST("/orders/quote", feature(models.FeatureBooking), h.QuoteOrderPrice)
 	customer.POST("/orders/:id/review", feature(models.FeatureReviews), h.CreateReview)
 	customer.POST("/orders/:id/payment-intent", h.CreatePaymentIntent)
 	customer.POST("/orders/:id/payment/confirm", h.ConfirmPayment)
@@ -173,6 +180,13 @@ func New(db *gorm.DB, cfg *config.Config, store storage.Store) *gin.Engine {
 	adminGroup.GET("/goals", h.AdminGoals)
 	adminGroup.POST("/goals", h.AdminCreateGoal)
 	adminGroup.PUT("/goals/:id", h.AdminUpdateGoal)
+	adminGroup.GET("/pricing", h.AdminPricing)
+	adminGroup.PUT("/pricing", h.AdminSavePricing)
+	adminGroup.POST("/pricing/preview", h.AdminPreviewPricing)
+	adminGroup.GET("/pricing/history", h.AdminPricingHistory)
+	adminGroup.POST("/pricing/countries", h.AdminCreateCountry)
+	adminGroup.PATCH("/pricing/countries/:code", h.AdminSetCountryActive)
+	adminGroup.DELETE("/pricing/countries/:code", h.AdminDeleteCountry)
 	adminGroup.GET("/detail-shops", h.AdminDetailShops)
 	adminGroup.POST("/detail-shops/:id/review", h.AdminReviewDetailShop)
 

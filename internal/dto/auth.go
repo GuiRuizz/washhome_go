@@ -66,6 +66,7 @@ type UpdateProviderRequest struct {
 	Lat         *float64 `json:"lat" binding:"omitempty,gte=-90,lte=90"`
 	Lng         *float64 `json:"lng" binding:"omitempty,gte=-180,lte=180"`
 	IsAvailable *bool    `json:"isAvailable"`
+	Country     *string  `json:"country" binding:"omitempty,len=2"`
 	PhotoURL    *string  `json:"photoUrl" binding:"omitempty,url,max=500"`
 }
 

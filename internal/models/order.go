@@ -154,7 +154,13 @@ type Order struct {
 	PriceCents         int64         `gorm:"not null" json:"priceCents"`
 	DiscountCents      int64         `gorm:"not null;default:0" json:"discountCents"`
 	TotalCents         int64         `gorm:"not null" json:"totalCents"`
-	CouponCode         *string       `gorm:"size:40" json:"couponCode"`
+	// Prices are in Currency's minor unit. The country, rate and factor are the
+	// ones used when the order was made: later changes never touch it.
+	Country    string  `gorm:"type:varchar(2);not null;default:'BR';index" json:"country"`
+	Currency   string  `gorm:"size:3;not null;default:'BRL'" json:"currency"`
+	Rate       int64   `gorm:"not null;default:1000000" json:"rate"`
+	Factor     int64   `gorm:"not null;default:1000000" json:"factor"`
+	CouponCode *string `gorm:"size:40" json:"couponCode"`
 	Notes              string        `gorm:"size:500" json:"notes"`
 	// DetailServices are the shop's options the customer picked (detail only).
 	DetailServices []string `gorm:"type:text;serializer:json" json:"detailServices"`

@@ -40,6 +40,31 @@ var english = map[string]string{
 	"você não tem permissão para acessar este recurso":                  "you do not have permission to access this resource",
 	"o pedido acabou de ser alterado por outra ação; atualize a página": "the order was just changed by another action; refresh the page",
 
+	// ---- Countries and prices ----
+	"a loja só entrega no Brasil":                                         "the store only delivers in Brazil",
+	"informe o estado com 2 letras":                                       "enter the state with 2 letters",
+	"informe o bairro":                                                    "enter the district",
+	"ainda não atendemos neste país":                                      "we do not serve this country yet",
+	"o detail só está disponível no Brasil":                               "detail is only available in Brazil",
+	"atualize o aplicativo para pedir uma lavagem neste país":             "update the app to order a wash in this country",
+	"o preço mudou; confira o novo valor antes de confirmar":              "the price changed; check the new amount before confirming",
+	"o Pix só está disponível no Brasil; pague com cartão":                "Pix is only available in Brazil; pay by card",
+	"este pedido é de outro país":                                         "this order is from another country",
+	"conclua seus pedidos em andamento antes de mudar de país":            "finish your open orders before changing country",
+	"país não encontrado":                                                 "country not found",
+	"código de país inválido":                                             "invalid country code",
+	"moeda inválida; use o código ISO, como MXN":                          "invalid currency; use the ISO code, such as MXN",
+	"o câmbio deve ser maior que zero, com até 6 casas decimais":          "the exchange rate must be greater than zero, with up to 6 decimal places",
+	"o fator deve ser maior que zero e até 100, com até 6 casas decimais": "the factor must be greater than zero and up to 100, with up to 6 decimal places",
+	"o meio de pagamento não aceita este arredondamento para a moeda":     "the payment provider does not accept this rounding for the currency",
+	"o Brasil é a base: câmbio e fator são sempre 1":                      "Brazil is the base: its rate and factor are always 1",
+	"os preços foram alterados por outra pessoa; atualize a página":       "the prices were changed by someone else; refresh the page",
+	"um preço muda mais de 30%; confirme a alteração":                     "a price changes by more than 30%; confirm the change",
+	"este país já está cadastrado":                                        "this country is already registered",
+	"o Brasil é a base e não pode ser desativado":                         "Brazil is the base and cannot be switched off",
+	"o Brasil é a base e não pode ser excluído":                           "Brazil is the base and cannot be deleted",
+	"este país já foi usado; em vez de excluir, desative":                 "this country was already used; switch it off instead of deleting it",
+
 	// ---- Account ----
 	"token de acesso ausente":             "missing access token",
 	"cabeçalho Authorization inválido":    "invalid Authorization header",
@@ -82,6 +107,8 @@ var english = map[string]string{
 	"CEP inválido":                        "invalid CEP (postal code)",
 	"não foi possível consultar o CEP":    "the CEP (postal code) could not be looked up",
 	"resposta inválida do serviço de CEP": "invalid answer from the CEP (postal code) service",
+	"busca de endereço inválida":          "invalid address search",
+	"não foi possível buscar o endereço; preencha os campos": "the address could not be searched; fill in the fields",
 	"CEP não encontrado":                  "CEP (postal code) not found",
 
 	// ---- Coupons ----

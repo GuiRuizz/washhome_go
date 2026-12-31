@@ -777,6 +777,49 @@
           "response": []
         },
         {
+          "name": "Buscar endereco no exterior (Google)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/places?country=US&kind=postal_code&q=33139",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "places"
+              ],
+              "query": [
+                {
+                  "key": "country",
+                  "value": "US"
+                },
+                {
+                  "key": "kind",
+                  "value": "postal_code"
+                },
+                {
+                  "key": "q",
+                  "value": "33139"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
           "name": "Remover endereco",
           "request": {
             "method": "DELETE",
@@ -1443,6 +1486,216 @@
                 "provider",
                 "connect",
                 "onboarding"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "07 - Precos e moedas (admin)",
+      "item": [
+        {
+          "name": "Paises ativos",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/countries",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "countries"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Catalogo de um pais",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/catalog?country=US",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "catalog"
+              ],
+              "query": [
+                {
+                  "key": "country",
+                  "value": "US"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Ver precos",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/pricing",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "pricing"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Previa",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/pricing/preview",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "pricing",
+                "preview"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"countries\": [\n    {\n      \"code\": \"US\",\n      \"rate\": \"0.20\",\n      \"factor\": \"2\",\n      \"minPrice\": 0,\n      \"roundTo\": 10\n    }\n  ]\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Salvar",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/pricing",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "pricing"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"version\": \"<version de Ver precos>\",\n  \"countries\": [\n    {\n      \"code\": \"US\",\n      \"rate\": \"0.20\",\n      \"factor\": \"2\",\n      \"minPrice\": 0,\n      \"roundTo\": 10\n    }\n  ]\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Novo pais",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/pricing/countries",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "pricing",
+                "countries"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"MX\",\n  \"currency\": \"MXN\",\n  \"rate\": \"3.4\",\n  \"factor\": \"1.2\",\n  \"minPrice\": 0,\n  \"roundTo\": 100\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Ativar pais",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/pricing/countries/US",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "pricing",
+                "countries",
+                "US"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"active\": true\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Historico",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/pricing/history",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "pricing",
+                "history"
               ]
             }
           },

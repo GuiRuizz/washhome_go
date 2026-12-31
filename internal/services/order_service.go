@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"net/http"
 	"strings"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/washhome/api/internal/dto"
 	"github.com/washhome/api/internal/httpx"
 	"github.com/washhome/api/internal/models"
+	"github.com/washhome/api/internal/pricing"
 	"gorm.io/gorm"
 )
 
@@ -43,16 +45,21 @@ func (s *OrderService) Create(ctx context.Context, customerID string, req dto.Cr
 		// Single-car request from clients that don't send items.
 		lines = []dto.OrderItemRequest{{VehicleID: req.VehicleID, ServiceID: req.ServiceID, AddOnIDs: req.AddOnIDs}}
 	}
-	var address models.Address
-	if err := s.db.WithContext(ctx).First(&address, "id = ? AND user_id = ?", req.AddressID, customerID).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, httpx.NotFound("endereço não encontrado")
-		}
-		return nil, httpx.Internal(err)
-	}
-	items, err := s.priceItems(ctx, customerID, lines)
+	quote, err := s.price(ctx, customerID, req.AddressID, lines, req.CouponCode)
 	if err != nil {
 		return nil, err
+	}
+	country, items, coupon := quote.country, quote.items, quote.coupon
+	if country.Currency != models.BaseCurrency && req.PaymentMethod == models.PaymentMethodPix {
+		return nil, errPixOnlyBRL
+	}
+	// The customer agreed to the total they saw, not to one an administrator
+	// saved a moment ago. Older apps don't send it, and only know prices in BRL.
+	if req.ExpectedTotalCents == nil && country.Code != models.BaseCountry {
+		return nil, httpx.ValidationError("atualize o aplicativo para pedir uma lavagem neste país")
+	}
+	if req.ExpectedTotalCents != nil && (*req.ExpectedTotalCents != quote.totalCents || !strings.EqualFold(req.ExpectedCurrency, country.Currency)) {
+		return nil, httpx.NewError(http.StatusConflict, "price_changed", "o preço mudou; confira o novo valor antes de confirmar")
 	}
 
 	kind := req.Kind
@@ -77,17 +84,6 @@ func (s *OrderService) Create(ctx context.Context, customerID string, req dto.Cr
 		return nil, httpx.ValidationError("não atendemos aos domingos")
 	}
 
-	var priceCents int64
-	for _, item := range items {
-		priceCents += item.PriceCents
-	}
-
-	coupon, err := s.couponFor(ctx, customerID, req.CouponCode)
-	if err != nil {
-		return nil, err
-	}
-	discountCents, totalCents := applyCoupon(priceCents, coupon)
-
 	// An on-demand order gets its real 5 minutes once paid (startOnDemandClock);
 	// until then this is how long the customer has to pay.
 	respondBy := now.Add(OnDemandWindow).UTC()
@@ -104,7 +100,7 @@ func (s *OrderService) Create(ctx context.Context, customerID string, req dto.Cr
 		CompletionCode: completionCode,
 		CustomerID:     customerID,
 		VehicleID:      items[0].VehicleID,
-		AddressID:      address.ID,
+		AddressID:      req.AddressID,
 		ServiceID:      items[0].ServiceID,
 		Status:         models.OrderRequested,
 		PaymentMethod:  req.PaymentMethod,
@@ -112,9 +108,13 @@ func (s *OrderService) Create(ctx context.Context, customerID string, req dto.Cr
 		ScheduledAt:    scheduledAt,
 		Kind:           kind,
 		RespondBy:      &respondBy,
-		PriceCents:     priceCents,
-		DiscountCents:  discountCents,
-		TotalCents:     totalCents,
+		PriceCents:     quote.priceCents,
+		DiscountCents:  quote.discountCents,
+		TotalCents:     quote.totalCents,
+		Country:        country.Code,
+		Currency:       country.Currency,
+		Rate:           country.Rate,
+		Factor:         country.Factor,
 		Notes:          req.Notes,
 		IdempotencyKey: idemKey(req.IdempotencyKey),
 	}
@@ -122,6 +122,56 @@ func (s *OrderService) Create(ctx context.Context, customerID string, req dto.Cr
 		order.CouponCode = &coupon.Code
 	}
 	return s.insert(ctx, customerID, req.IdempotencyKey, &order, items, coupon)
+}
+
+var errPixOnlyBRL = httpx.ValidationError("o Pix só está disponível no Brasil; pague com cartão")
+
+// orderPrice is an order priced for the country of its address.
+type orderPrice struct {
+	country                               models.Country
+	items                                 []models.OrderItem
+	coupon                                *models.Coupon
+	priceCents, discountCents, totalCents int64
+}
+
+func (s *OrderService) price(ctx context.Context, customerID, addressID string, lines []dto.OrderItemRequest, couponCode string) (*orderPrice, error) {
+	var address models.Address
+	if err := s.db.WithContext(ctx).First(&address, "id = ? AND user_id = ?", addressID, customerID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, httpx.NotFound("endereço não encontrado")
+		}
+		return nil, httpx.Internal(err)
+	}
+	country, err := activeCountry(ctx, s.db, address.Country)
+	if err != nil {
+		return nil, err
+	}
+	out := &orderPrice{country: country}
+	if out.items, err = s.priceItems(ctx, customerID, country, lines); err != nil {
+		return nil, err
+	}
+	for _, item := range out.items {
+		out.priceCents += item.PriceCents
+	}
+	if out.coupon, err = s.couponFor(ctx, customerID, couponCode); err != nil {
+		return nil, err
+	}
+	out.discountCents, out.totalCents = applyCoupon(out.priceCents, country.Currency, out.coupon)
+	return out, nil
+}
+
+// Quote prices an order as Create would, for the customer to see it first.
+func (s *OrderService) Quote(ctx context.Context, customerID string, req dto.OrderQuoteRequest) (*dto.OrderQuote, error) {
+	p, err := s.price(ctx, customerID, req.AddressID, req.Items, req.CouponCode)
+	if err != nil {
+		return nil, err
+	}
+	out := &dto.OrderQuote{Country: p.country.Code, Currency: p.country.Currency, Items: make([]int64, len(p.items)),
+		SubtotalCents: p.priceCents, DiscountCents: p.discountCents, TotalCents: p.totalCents}
+	for i, item := range p.items {
+		out.Items[i] = item.PriceCents
+	}
+	return out, nil
 }
 
 // couponFor checks the coupon a customer typed (nil when none): valid, and
@@ -151,9 +201,9 @@ func (s *OrderService) couponFor(ctx context.Context, customerID, code string) (
 }
 
 // applyCoupon returns the discount and the total of a price.
-func applyCoupon(priceCents int64, coupon *models.Coupon) (discountCents, totalCents int64) {
+func applyCoupon(priceCents int64, currency string, coupon *models.Coupon) (discountCents, totalCents int64) {
 	if coupon != nil {
-		discountCents = int64(math.Round(float64(priceCents) * float64(coupon.Percent) / 100))
+		discountCents = pricing.Discount(priceCents, coupon.Percent, currency)
 	}
 	return discountCents, max(priceCents-discountCents, 0)
 }
@@ -211,8 +261,8 @@ func (s *OrderService) insert(ctx context.Context, customerID, idempotencyKey st
 }
 
 // priceItems checks the customer's cars and prices each one by its own rule:
-// round(service base x vehicle-type multiplier) + its add-ons.
-func (s *OrderService) priceItems(ctx context.Context, customerID string, lines []dto.OrderItemRequest) ([]models.OrderItem, error) {
+// the wash for its vehicle type + its add-ons, each at the country's price.
+func (s *OrderService) priceItems(ctx context.Context, customerID string, country models.Country, lines []dto.OrderItemRequest) ([]models.OrderItem, error) {
 	if len(lines) == 0 {
 		return nil, httpx.ValidationError("adicione pelo menos um carro")
 	}
@@ -270,9 +320,10 @@ func (s *OrderService) priceItems(ctx context.Context, customerID string, lines 
 			VehicleID:   vehicle.ID,
 			ServiceID:   service.ID,
 			VehicleType: vehicle.Type,
-			PriceCents:  int64(math.Round(float64(service.BasePriceCents) * multiplier)),
+			PriceCents:  pricing.Wash(country, pricing.ForVehicle(service.BasePriceCents, multiplier)),
 		}
 		for _, addOn := range addOns {
+			addOn.PriceCents = pricing.AddOn(country, addOn.PriceCents)
 			item.PriceCents += addOn.PriceCents
 			item.AddOns = append(item.AddOns, models.OrderAddOn{AddOnID: addOn.ID, Name: addOn.Name, PriceCents: addOn.PriceCents})
 		}
@@ -336,7 +387,9 @@ func (s *OrderService) ListAvailable(ctx context.Context, providerID string, pag
 	if err := RequirePixKey(ctx, s.db, providerID); err != nil {
 		return nil, 0, err
 	}
-	query := acceptable(s.db.WithContext(ctx).Model(&models.Order{}), time.Now())
+	// Only orders of the country where the Washer works.
+	query := acceptable(s.db.WithContext(ctx).Model(&models.Order{}), time.Now()).
+		Where("country = (?)", s.db.Model(&models.ProviderProfile{}).Select("country").Where("user_id = ?", providerID))
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, httpx.Internal(err)
@@ -392,6 +445,9 @@ func (s *OrderService) Accept(ctx context.Context, providerID, orderID string) (
 	var profile models.ProviderProfile
 	if err := s.db.WithContext(ctx).Where("user_id = ?", providerID).First(&profile).Error; err != nil {
 		return nil, httpx.Forbidden("conclua seu cadastro de prestador primeiro")
+	}
+	if profile.Country != order.Country {
+		return nil, httpx.Conflict("este pedido é de outro país")
 	}
 	if !profile.IsAvailable {
 		return nil, httpx.Conflict("marque-se como disponível para aceitar pedidos")

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/washhome/api/internal/config"
 	"github.com/washhome/api/internal/dto"
 	"github.com/washhome/api/internal/httpx"
 	"github.com/washhome/api/internal/models"
@@ -21,10 +22,11 @@ import (
 type AddressService struct {
 	db     *gorm.DB
 	client *http.Client
+	cfg    *config.Config
 }
 
-func NewAddressService(db *gorm.DB) *AddressService {
-	return &AddressService{db: db, client: &http.Client{Timeout: 6 * time.Second}}
+func NewAddressService(db *gorm.DB, cfg *config.Config) *AddressService {
+	return &AddressService{db: db, client: &http.Client{Timeout: 6 * time.Second}, cfg: cfg}
 }
 
 func (s *AddressService) List(ctx context.Context, userID string) ([]models.Address, error) {
@@ -48,7 +50,10 @@ func (s *AddressService) Get(ctx context.Context, userID, id string) (*models.Ad
 }
 
 func (s *AddressService) Create(ctx context.Context, userID string, req dto.AddressRequest) (*models.Address, error) {
-	address := toAddressModel(userID, req)
+	address, err := s.toAddressModel(ctx, userID, req)
+	if err != nil {
+		return nil, err
+	}
 	if err := s.db.WithContext(ctx).Create(&address).Error; err != nil {
 		return nil, httpx.Internal(err)
 	}
@@ -60,7 +65,10 @@ func (s *AddressService) Update(ctx context.Context, userID, id string, req dto.
 	if err != nil {
 		return nil, err
 	}
-	updated := toAddressModel(userID, req)
+	updated, err := s.toAddressModel(ctx, userID, req)
+	if err != nil {
+		return nil, err
+	}
 	if err := s.db.WithContext(ctx).Model(address).Updates(map[string]interface{}{
 		"label":               updated.Label,
 		"kind":                updated.Kind,
@@ -71,6 +79,7 @@ func (s *AddressService) Update(ctx context.Context, userID, id string, req dto.
 		"city":                updated.City,
 		"state":               updated.State,
 		"zip":                 updated.Zip,
+		"country":             updated.Country,
 		"lat":                 updated.Lat,
 		"lng":                 updated.Lng,
 		"notes":               updated.Notes,
@@ -140,7 +149,24 @@ func (s *AddressService) LookupCEP(ctx context.Context, rawCEP string) (*dto.Cep
 	}, nil
 }
 
-func toAddressModel(userID string, req dto.AddressRequest) models.Address {
+// toAddressModel checks what depends on the country: Brazil has the CEP, the
+// two-letter state and the district; other countries must be on sale.
+func (s *AddressService) toAddressModel(ctx context.Context, userID string, req dto.AddressRequest) (models.Address, error) {
+	country, state, zip := strings.ToUpper(req.Country), strings.TrimSpace(req.State), strings.TrimSpace(req.Zip)
+	if country == "" {
+		country = models.BaseCountry
+	}
+	if country == models.BaseCountry {
+		if len(state) != 2 {
+			return models.Address{}, httpx.ValidationError("informe o estado com 2 letras")
+		}
+		if req.District == "" {
+			return models.Address{}, httpx.ValidationError("informe o bairro")
+		}
+		state, zip = strings.ToUpper(state), formatCEP(zip)
+	} else if _, err := activeCountry(ctx, s.db, country); err != nil {
+		return models.Address{}, err
+	}
 	return models.Address{
 		UserID:           userID,
 		Label:            req.Label,
@@ -150,13 +176,14 @@ func toAddressModel(userID string, req dto.AddressRequest) models.Address {
 		Complement:       req.Complement,
 		District:         req.District,
 		City:             req.City,
-		State:            strings.ToUpper(req.State),
-		Zip:              formatCEP(req.Zip),
+		State:            state,
+		Zip:              zip,
+		Country:          country,
 		Lat:              req.Lat,
 		Lng:              req.Lng,
 		Notes:            req.Notes,
 		HasWaterAndPower: req.HasWaterAndPower,
-	}
+	}, nil
 }
 
 func formatCEP(raw string) string {

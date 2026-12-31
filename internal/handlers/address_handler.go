@@ -63,6 +63,30 @@ func (h *Handler) DeleteAddress(c *gin.Context) {
 	httpx.NoContent(c)
 }
 
+// SuggestPlaces searches addresses of a country other than Brazil.
+func (h *Handler) SuggestPlaces(c *gin.Context) {
+	var req dto.PlaceSuggestRequest
+	if err := c.ShouldBindQuery(&req); err != nil {
+		httpx.RespondError(c, httpx.ValidationError("busca de endereço inválida"))
+		return
+	}
+	places, err := h.address.SuggestPlaces(c.Request.Context(), req, httpx.Language(c))
+	if err != nil {
+		httpx.RespondError(c, err)
+		return
+	}
+	httpx.OK(c, places)
+}
+
+func (h *Handler) Place(c *gin.Context) {
+	place, err := h.address.Place(c.Request.Context(), c.Param("id"), c.Query("session"), httpx.Language(c))
+	if err != nil {
+		httpx.RespondError(c, err)
+		return
+	}
+	httpx.OK(c, place)
+}
+
 func (h *Handler) LookupCEP(c *gin.Context) {
 	info, err := h.address.LookupCEP(c.Request.Context(), c.Param("cep"))
 	if err != nil {

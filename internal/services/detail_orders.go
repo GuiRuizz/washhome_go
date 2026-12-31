@@ -51,6 +51,10 @@ func (s *OrderService) CreateDetail(ctx context.Context, customerID string, req 
 		return nil, httpx.Internal(err)
 	}
 
+	if address.Country != models.BaseCountry {
+		return nil, httpx.ValidationError("o detail só está disponível no Brasil")
+	}
+
 	items := make([]models.OrderItem, 0, len(req.Items))
 	for i, line := range req.Items {
 		id := line.VehicleID
@@ -192,10 +196,10 @@ func (s *OrderService) loadDetail(ctx context.Context, orderID string) (*models.
 	return &order, nil
 }
 
-// Quote prices every car of a detail order. The Washer says what they want to
+// QuoteDetail prices every car of a detail order. The Washer says what they want to
 // receive for each car; the customer pays that plus the platform fee, minus
 // their coupon (which, as in every order, lowers the Washer's share too).
-func (s *OrderService) Quote(ctx context.Context, providerID, orderID string, req dto.QuoteRequest) (*models.Order, error) {
+func (s *OrderService) QuoteDetail(ctx context.Context, providerID, orderID string, req dto.QuoteRequest) (*models.Order, error) {
 	order, err := s.loadDetail(ctx, orderID)
 	if err != nil {
 		return nil, err
@@ -239,7 +243,7 @@ func (s *OrderService) Quote(ctx context.Context, providerID, orderID string, re
 			return nil, httpx.Internal(err)
 		}
 	}
-	discountCents, totalCents := applyCoupon(priceCents, coupon)
+	discountCents, totalCents := applyCoupon(priceCents, order.Currency, coupon)
 
 	validUntil := now.Add(QuoteWindow).UTC()
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {

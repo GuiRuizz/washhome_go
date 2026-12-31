@@ -129,6 +129,9 @@ func (s *StoreService) checkout(ctx context.Context, userID string, req dto.Chec
 	if err := s.db.WithContext(ctx).First(&address, "id = ? AND user_id = ?", req.AddressID, userID).Error; err != nil {
 		return nil, httpx.ValidationError("endereço de entrega não encontrado")
 	}
+	if address.Country != models.BaseCountry {
+		return nil, httpx.ValidationError("a loja só entrega no Brasil")
+	}
 	cart, err := s.Cart(ctx, userID)
 	if err != nil {
 		return nil, err

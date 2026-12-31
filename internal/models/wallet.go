@@ -59,6 +59,8 @@ type WalletEntry struct {
 	ProviderID  string          `gorm:"type:char(36);not null;index" json:"providerId"`
 	Kind        WalletEntryKind `gorm:"size:20;not null" json:"kind"`
 	AmountCents int64           `gorm:"not null" json:"amountCents"`
+	// Currency of AmountCents (minor units). Balances never mix currencies.
+	Currency    string          `gorm:"size:3;not null;default:'BRL'" json:"currency"`
 	AvailableAt time.Time       `gorm:"not null;index" json:"availableAt"`
 	OrderID     *string         `gorm:"type:varchar(24)" json:"orderId"`
 	PayoutID    *string         `gorm:"type:char(36);index" json:"payoutId"`
@@ -103,6 +105,8 @@ type WalletPayout struct {
 	AmountCents int64        `gorm:"not null" json:"amountCents"`
 	FeeCents    int64        `gorm:"not null;default:0" json:"feeCents"`
 	NetCents    int64        `gorm:"not null" json:"netCents"`
+	// Outside BRL there is no Pix: the admin pays by another means.
+	Currency    string       `gorm:"size:3;not null;default:'BRL'" json:"currency"`
 	PixKeyType  PixKeyType   `gorm:"size:10;not null" json:"pixKeyType"`
 	PixKey      string       `gorm:"size:140;not null" json:"pixKey"`
 	// UniqueKey: "auto:<provider>:<date>", "retry:<payout>" or "manual:<provider>:<Idempotency-Key>".

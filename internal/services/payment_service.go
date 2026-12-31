@@ -8,11 +8,14 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/stripe/stripe-go/v82"
 	"github.com/stripe/stripe-go/v82/account"
 	"github.com/stripe/stripe-go/v82/accountlink"
+	"github.com/stripe/stripe-go/v82/countryspec"
 	"github.com/stripe/stripe-go/v82/paymentintent"
 	"github.com/stripe/stripe-go/v82/refund"
 	"github.com/stripe/stripe-go/v82/webhook"
@@ -20,12 +23,17 @@ import (
 	"github.com/washhome/api/internal/dto"
 	"github.com/washhome/api/internal/httpx"
 	"github.com/washhome/api/internal/models"
+	"github.com/washhome/api/internal/pricing"
 	"gorm.io/gorm"
 )
 
 // PaymentService wraps all Stripe interactions: payment intents, webhook
 // reconciliation, Connect onboarding and provider transfers.
 type PaymentService struct {
+	// currencies this Stripe account can charge in, read once.
+	currenciesMu sync.Mutex
+	currencies   map[string]bool
+
 	db      *gorm.DB
 	cfg     *config.Config
 	catalog *CatalogService
@@ -49,6 +57,34 @@ func NewPaymentService(db *gorm.DB, cfg *config.Config, catalog *CatalogService)
 		stripe.Key = cfg.StripeSecretKey
 	}
 	return &PaymentService{db: db, cfg: cfg, catalog: catalog}
+}
+
+// AcceptsCurrency reports whether this Stripe account can charge in a currency.
+// It is nil when that is not known: Stripe is not configured or did not answer.
+func (s *PaymentService) AcceptsCurrency(currency string) *bool {
+	if !s.cfg.StripeEnabled() {
+		return nil
+	}
+	s.currenciesMu.Lock()
+	defer s.currenciesMu.Unlock()
+	if s.currencies == nil {
+		acct, err := account.Get()
+		if err != nil {
+			slog.Warn("failed to read the stripe account", "error", err)
+			return nil
+		}
+		spec, err := countryspec.Get(acct.Country, nil)
+		if err != nil {
+			slog.Warn("failed to read the stripe currencies", "country", acct.Country, "error", err)
+			return nil
+		}
+		s.currencies = map[string]bool{}
+		for _, code := range spec.SupportedPaymentCurrencies {
+			s.currencies[strings.ToUpper(string(code))] = true
+		}
+	}
+	accepted := s.currencies[currency]
+	return &accepted
 }
 
 func (s *PaymentService) PlatformFee(totalCents int64) int64 {
@@ -95,6 +131,11 @@ func (s *PaymentService) CreateIntent(ctx context.Context, order *models.Order, 
 		}
 	}
 
+	currency := strings.ToLower(order.Currency)
+	if method == models.PaymentMethodPix && order.Currency != models.BaseCurrency {
+		return nil, errPixOnlyBRL
+	}
+
 	fee := s.PlatformFee(order.TotalCents)
 	providerAmount := order.TotalCents - fee
 
@@ -134,8 +175,8 @@ func (s *PaymentService) CreateIntent(ctx context.Context, order *models.Order, 
 	}
 
 	params := &stripe.PaymentIntentParams{
-		Amount:   stripe.Int64(order.TotalCents),
-		Currency: stripe.String(s.cfg.StripeCurrency),
+		Amount:   stripe.Int64(pricing.StripeAmount(order.TotalCents, currency)),
+		Currency: stripe.String(currency),
 		Metadata: map[string]string{
 			"order_id":    order.ID,
 			"customer_id": order.CustomerID,
@@ -296,7 +337,7 @@ func (s *PaymentService) upsertPayment(ctx context.Context, order *models.Order,
 			AmountCents:         order.TotalCents,
 			PlatformFeeCents:    fee,
 			ProviderAmountCents: providerAmount,
-			Currency:            s.cfg.StripeCurrency,
+			Currency:            strings.ToLower(order.Currency),
 			Method:              method,
 			Status:              status,
 		}
@@ -454,12 +495,15 @@ func (s *PaymentService) SettleOrder(ctx context.Context, order *models.Order) e
 		completedAt = *order.CompletedAt
 	}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		credited, err := creditOrder(tx, *order.ProviderID, order.ID, amount, completedAt)
+		credited, err := creditOrder(tx, *order.ProviderID, order.ID, amount, order.Currency, completedAt)
 		if err != nil || !credited {
 			return err
 		}
 		if err := tx.Model(&models.Payment{}).Where("id = ?", payment.ID).Update("provider_id", *order.ProviderID).Error; err != nil {
 			return err
+		}
+		if order.Currency != models.BaseCurrency {
+			return nil // the total is in BRL; the wallet keeps each currency
 		}
 		return tx.Model(&models.ProviderProfile{}).Where("user_id = ?", *order.ProviderID).
 			Update("total_earnings_cents", gorm.Expr("total_earnings_cents + ?", amount)).Error

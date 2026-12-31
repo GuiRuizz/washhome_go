@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/washhome/api/internal/models"
+	"github.com/washhome/api/internal/pricing"
 )
 
 // OrderItemRequest is one car of a new order and the service chosen for it.
@@ -30,8 +31,29 @@ type CreateOrderRequest struct {
 	PaymentMethod models.PaymentMethod `json:"paymentMethod" binding:"required,oneof=pix creditCard cash"`
 	CouponCode    string               `json:"couponCode" binding:"omitempty,max=40"`
 	Notes         string               `json:"notes" binding:"omitempty,max=500"`
+	// The total the customer saw, in minor units, and its currency. It is never
+	// used as the price: it only tells whether the price changed meanwhile.
+	ExpectedTotalCents *int64 `json:"expectedTotalCents"`
+	ExpectedCurrency   string `json:"expectedCurrency" binding:"omitempty,len=3"`
 	// From the Idempotency-Key header.
 	IdempotencyKey string `json:"-"`
+}
+
+// OrderQuoteRequest prices an order without creating it.
+type OrderQuoteRequest struct {
+	Items      []OrderItemRequest `json:"items" binding:"required,min=1,max=5,dive"`
+	AddressID  string             `json:"addressId" binding:"required"`
+	CouponCode string             `json:"couponCode" binding:"omitempty,max=40"`
+}
+
+// OrderQuote is in the currency's minor unit; Items follows the request.
+type OrderQuote struct {
+	Country       string  `json:"country"`
+	Currency      string  `json:"currency"`
+	Items         []int64 `json:"items"`
+	SubtotalCents int64   `json:"subtotalCents"`
+	DiscountCents int64   `json:"discountCents"`
+	TotalCents    int64   `json:"totalCents"`
 }
 
 type OrderAddOn struct {
@@ -68,6 +90,8 @@ type Order struct {
 	PriceCents         int64                `json:"priceCents"`
 	DiscountCents      int64                `json:"discountCents"`
 	TotalCents         int64                `json:"totalCents"`
+	Country            string               `json:"country"`
+	Currency           string               `json:"currency"`
 	PaymentMethod      models.PaymentMethod `json:"paymentMethod"`
 	PaymentStatus      models.PaymentState  `json:"paymentStatus"`
 	Status             models.OrderStatus   `json:"status"`
@@ -136,7 +160,7 @@ func (o *Order) ForWasher(earningsCents int64) {
 			o.Items[i].Service.BasePrice = 0
 		}
 	}
-	o.Earnings, o.EarningsCents = CentsToReais(earningsCents), earningsCents
+	o.Earnings, o.EarningsCents = pricing.Major(earningsCents, o.Currency), earningsCents
 }
 
 // OrderItem is one car of an order with its price (before the coupon).
@@ -178,12 +202,14 @@ func FromOrder(o models.Order) Order {
 		ID:                 o.ID,
 		CustomerID:         o.CustomerID,
 		ScheduledAt:        o.ScheduledAt,
-		Price:              CentsToReais(o.PriceCents),
-		Discount:           CentsToReais(o.DiscountCents),
-		Total:              CentsToReais(o.TotalCents),
+		Price:              pricing.Major(o.PriceCents, o.Currency),
+		Discount:           pricing.Major(o.DiscountCents, o.Currency),
+		Total:              pricing.Major(o.TotalCents, o.Currency),
 		PriceCents:         o.PriceCents,
 		DiscountCents:      o.DiscountCents,
 		TotalCents:         o.TotalCents,
+		Country:            o.Country,
+		Currency:           o.Currency,
 		PaymentMethod:      o.PaymentMethod,
 		PaymentStatus:      o.PaymentStatus,
 		Status:             o.Status,
@@ -214,7 +240,7 @@ func FromOrder(o models.Order) Order {
 	}
 
 	for i, it := range o.Items {
-		item := OrderItem{ID: it.ID, Price: CentsToReais(it.PriceCents), PriceCents: it.PriceCents, AddOns: fromOrderAddOns(it.AddOns)}
+		item := OrderItem{ID: it.ID, Price: pricing.Major(it.PriceCents, o.Currency), PriceCents: it.PriceCents, AddOns: fromOrderAddOns(it.AddOns, o.Currency)}
 		if it.Vehicle != nil {
 			v := FromVehicle(*it.Vehicle)
 			item.Vehicle = &v
@@ -247,7 +273,7 @@ func FromOrder(o models.Order) Order {
 		a := FromAddress(*o.Address)
 		out.Address = &a
 	}
-	out.AddOns = fromOrderAddOns(o.AddOns)
+	out.AddOns = fromOrderAddOns(o.AddOns, o.Currency)
 	if o.Provider != nil {
 		w := Provider{
 			ID:       o.Provider.ID,
@@ -275,14 +301,14 @@ func FromOrder(o models.Order) Order {
 	return out
 }
 
-func fromOrderAddOns(addOns []models.OrderAddOn) []OrderAddOn {
+func fromOrderAddOns(addOns []models.OrderAddOn, currency string) []OrderAddOn {
 	out := make([]OrderAddOn, 0, len(addOns))
 	for _, addOn := range addOns {
 		out = append(out, OrderAddOn{
 			ID:      addOn.ID,
 			AddOnID: addOn.AddOnID,
 			Name:    addOn.Name,
-			Price:   CentsToReais(addOn.PriceCents),
+			Price:   pricing.Major(addOn.PriceCents, currency),
 		})
 	}
 	return out
