@@ -105,7 +105,7 @@ func (h *Handler) QuoteOrder(c *gin.Context) {
 	if !bindJSON(c, &req) {
 		return
 	}
-	order, err := h.orders.Quote(c.Request.Context(), middleware.CurrentUserID(c), c.Param("id"), req)
+	order, err := h.orders.QuoteDetail(c.Request.Context(), middleware.CurrentUserID(c), c.Param("id"), req)
 	if err != nil {
 		httpx.RespondError(c, err)
 		return

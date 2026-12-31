@@ -1,16 +1,19 @@
 package handlers
 
 import (
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/washhome/api/internal/httpx"
+	"github.com/washhome/api/internal/models"
 )
 
 const maxStatsRange = 2 * 366 * 24 * time.Hour
 
 // AdminStats returns order and revenue metrics.
-// Query: from, to (YYYY-MM-DD, default last 30 days) and groupBy (day|week|month).
+// Query: from, to (YYYY-MM-DD, default last 30 days) and groupBy (day|week|month)
+// and currency (default BRL).
 func (h *Handler) AdminStats(c *gin.Context) {
 	now := time.Now()
 	to, err := parseDay(c.Query("to"), now)
@@ -37,7 +40,7 @@ func (h *Handler) AdminStats(c *gin.Context) {
 		return
 	}
 
-	stats, err := h.admin.Stats(c.Request.Context(), from, to, groupBy)
+	stats, err := h.admin.Stats(c.Request.Context(), from, to, groupBy, strings.ToUpper(c.DefaultQuery("currency", models.BaseCurrency)))
 	if err != nil {
 		httpx.RespondError(c, err)
 		return

@@ -9,6 +9,7 @@ import (
 	"github.com/washhome/api/internal/dto"
 	"github.com/washhome/api/internal/httpx"
 	"github.com/washhome/api/internal/models"
+	"github.com/washhome/api/internal/pricing"
 	"gorm.io/gorm"
 )
 
@@ -20,7 +21,36 @@ func NewCatalogService(db *gorm.DB) *CatalogService {
 	return &CatalogService{db: db}
 }
 
-func (s *CatalogService) GetCatalog(ctx context.Context) (*dto.CatalogResponse, error) {
+// activeCountry is the price rule of a country where washes are on sale.
+func activeCountry(ctx context.Context, db *gorm.DB, code string) (models.Country, error) {
+	var country models.Country
+	err := db.WithContext(ctx).First(&country, "code = ? AND active = ?", strings.ToUpper(code), true).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return country, httpx.ValidationError("ainda não atendemos neste país")
+	}
+	if err != nil {
+		return country, httpx.Internal(err)
+	}
+	return country, nil
+}
+
+// Countries lists where washes can be ordered, Brazil first.
+func (s *CatalogService) Countries(ctx context.Context) ([]dto.Country, error) {
+	out := []dto.Country{}
+	if err := s.db.WithContext(ctx).Model(&models.Country{}).Where("active = ?", true).
+		Order("CASE WHEN code = 'BR' THEN 0 ELSE 1 END, code").Find(&out).Error; err != nil {
+		return nil, httpx.Internal(err)
+	}
+	return out, nil
+}
+
+// GetCatalog prices everything for a country. It reads the database every time,
+// so a price an administrator saves is valid at once.
+func (s *CatalogService) GetCatalog(ctx context.Context, countryCode string) (*dto.CatalogResponse, error) {
+	country, err := activeCountry(ctx, s.db, countryCode)
+	if err != nil {
+		return nil, err
+	}
 	var services []models.Service
 	if err := s.db.WithContext(ctx).Where("active = ?", true).Order("base_price_cents asc").Find(&services).Error; err != nil {
 		return nil, httpx.Internal(err)
@@ -35,17 +65,31 @@ func (s *CatalogService) GetCatalog(ctx context.Context) (*dto.CatalogResponse, 
 	}
 
 	out := &dto.CatalogResponse{
+		Country:            country.Code,
+		Currency:           country.Currency,
 		Services:           make([]dto.Service, 0, len(services)),
 		AddOns:             make([]dto.AddOn, 0, len(addOns)),
 		VehicleMultipliers: multipliers,
 	}
 	for _, service := range services {
-		out.Services = append(out.Services, dto.FromService(service))
+		item := dto.FromService(service)
+		item.Prices = washPrices(country, service.BasePriceCents, multipliers)
+		out.Services = append(out.Services, item)
 	}
 	for _, addOn := range addOns {
-		out.AddOns = append(out.AddOns, dto.FromAddOn(addOn))
+		item := dto.FromAddOn(addOn)
+		item.PriceCents = pricing.AddOn(country, addOn.PriceCents)
+		out.AddOns = append(out.AddOns, item)
 	}
 	return out, nil
+}
+
+func washPrices(country models.Country, baseCents int64, multipliers map[string]float64) map[string]int64 {
+	out := make(map[string]int64, len(multipliers))
+	for vehicleType, multiplier := range multipliers {
+		out[vehicleType] = pricing.Wash(country, pricing.ForVehicle(baseCents, multiplier))
+	}
+	return out
 }
 
 func (s *CatalogService) Multipliers(ctx context.Context) (map[string]float64, error) {

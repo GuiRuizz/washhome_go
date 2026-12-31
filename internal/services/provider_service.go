@@ -3,10 +3,12 @@ package services
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/washhome/api/internal/dto"
 	"github.com/washhome/api/internal/httpx"
 	"github.com/washhome/api/internal/models"
+	"github.com/washhome/api/internal/pricing"
 	"gorm.io/gorm"
 )
 
@@ -53,6 +55,24 @@ func (s *ProviderService) UpdateMine(ctx context.Context, userID string, req dto
 		return nil, err
 	}
 	updates := map[string]interface{}{}
+	if req.Country != nil && !strings.EqualFold(*req.Country, profile.Country) {
+		country, err := activeCountry(ctx, s.db, *req.Country)
+		if err != nil {
+			return nil, err
+		}
+		var open int64
+		if err := s.db.WithContext(ctx).Model(&models.Order{}).Where("provider_id = ? AND status NOT IN ?", userID,
+			[]models.OrderStatus{models.OrderCompleted, models.OrderCancelled, models.OrderExpired}).Count(&open).Error; err != nil {
+			return nil, httpx.Internal(err)
+		}
+		if open > 0 {
+			return nil, httpx.Conflict("conclua seus pedidos em andamento antes de mudar de país")
+		}
+		updates["country"] = country.Code
+		if country.Code == models.BaseCountry && profile.PixKey == "" {
+			updates["is_available"] = false
+		}
+	}
 	if req.Bio != nil {
 		updates["bio"] = *req.Bio
 	}
@@ -136,7 +156,9 @@ func (s *ProviderService) Earnings(ctx context.Context, providerID string) (*dto
 		}
 		payment := order.Payment
 		summary.CompletedOrders++
-		if payment.PaidOutAt != nil || payment.Method == models.PaymentMethodCash || inWallet[order.ID] {
+		if order.Currency != models.BaseCurrency {
+			// Totals are in BRL; this one shows only in the list.
+		} else if payment.PaidOutAt != nil || payment.Method == models.PaymentMethodCash || inWallet[order.ID] {
 			summary.TotalEarned += dto.CentsToReais(payment.ProviderAmountCents)
 		} else {
 			summary.TotalPending += dto.CentsToReais(payment.ProviderAmountCents)
@@ -151,7 +173,8 @@ func (s *ProviderService) Earnings(ctx context.Context, providerID string) (*dto
 		}
 		summary.Payments = append(summary.Payments, dto.EarningsItem{
 			OrderID:        order.ID,
-			ProviderAmount: dto.CentsToReais(payment.ProviderAmountCents),
+			ProviderAmount: pricing.Major(payment.ProviderAmountCents, order.Currency),
+			Currency:       order.Currency,
 			Status:         status,
 			CompletedAt:    order.CompletedAt,
 			PaidOutAt:      payment.PaidOutAt,

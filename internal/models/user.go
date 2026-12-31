@@ -84,7 +84,10 @@ type ProviderProfile struct {
 	StripeOnboarded        bool   `gorm:"not null;default:false" json:"stripeOnboarded"`
 	StripeDetailsSubmitted bool   `gorm:"not null;default:false" json:"-"`
 	TotalEarningsCents     int64  `gorm:"not null;default:0" json:"totalEarningsCents"`
-	// PixKey receives wallet payouts; without one the provider can't work.
+	// Country is where the provider works; they only see orders from there.
+	Country string `gorm:"type:varchar(2);not null;default:'BR'" json:"country"`
+	// TotalEarningsCents counts BRL only; other currencies are in the wallet.
+	// PixKey receives wallet payouts; in Brazil a provider can't work without one.
 	PixKeyType PixKeyType `gorm:"size:10" json:"-"`
 	PixKey     string     `gorm:"size:140" json:"-"`
 	CreatedAt  time.Time  `json:"createdAt"`
@@ -137,8 +140,10 @@ type Address struct {
 	Complement       string         `gorm:"size:80" json:"complement"`
 	District         string         `gorm:"size:80;not null" json:"district"`
 	City             string         `gorm:"size:80;not null" json:"city"`
-	State            string         `gorm:"size:2;not null" json:"state"`
-	Zip              string         `gorm:"size:9;not null;index" json:"zip"`
+	State            string         `gorm:"size:60;not null" json:"state"`
+	Zip              string         `gorm:"size:12;not null;index" json:"zip"`
+	// Country decides the price of a wash at this address.
+	Country          string         `gorm:"type:varchar(2);not null;default:'BR'" json:"country"`
 	Lat              float64        `json:"lat"`
 	Lng              float64        `json:"lng"`
 	Notes            string         `gorm:"size:255" json:"notes"`

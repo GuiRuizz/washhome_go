@@ -10,6 +10,7 @@ import (
 	"github.com/washhome/api/internal/dto"
 	"github.com/washhome/api/internal/httpx"
 	"github.com/washhome/api/internal/models"
+	"github.com/washhome/api/internal/pricing"
 	"github.com/washhome/api/internal/security"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -22,6 +23,9 @@ import (
 //   - Every Wednesday (Brasília) the available balance goes to the Pix key
 //     (free, not counted). Manual withdrawals: FreeWithdrawalsPerWeek free per
 //     week (Wednesday 00:00 to Tuesday 23:59), then WithdrawalFee each.
+//   - Each currency has its own balance and they are never added or converted.
+//     Pix and withdrawals on request are for BRL; on Wednesdays the others become
+//     a payout that the admin sends by another means.
 //   - Moving money locks the provider's profile row, so parallel requests can't
 //     overdraw or dodge the free count; one-time rows carry a unique key, so
 //     reruns and parallel jobs create them once.
@@ -30,7 +34,6 @@ const (
 	FreeWithdrawalsPerWeek = 5
 	WithdrawalFeePercent   = 3
 	MinWithdrawalCents     = 2000
-	minAutoPayoutCents     = 100
 )
 
 var brasilia = mustLoadLocation("America/Sao_Paulo")
@@ -66,7 +69,7 @@ func NewWalletService(db *gorm.DB, sender PixSender) *WalletService {
 
 // creditOrder puts a completed, paid order's provider share in the wallet,
 // once per order. Returns whether it was credited now.
-func creditOrder(tx *gorm.DB, providerID, orderID string, amountCents int64, completedAt time.Time) (bool, error) {
+func creditOrder(tx *gorm.DB, providerID, orderID string, amountCents int64, currency string, completedAt time.Time) (bool, error) {
 	if amountCents <= 0 {
 		return false, nil
 	}
@@ -75,6 +78,7 @@ func creditOrder(tx *gorm.DB, providerID, orderID string, amountCents int64, com
 		ProviderID:  providerID,
 		Kind:        models.EntryServiceCredit,
 		AmountCents: amountCents,
+		Currency:    currency,
 		AvailableAt: completedAt.Add(CreditHold).UTC(),
 		OrderID:     &orderID,
 		UniqueKey:   &key,
@@ -83,11 +87,11 @@ func creditOrder(tx *gorm.DB, providerID, orderID string, amountCents int64, com
 	return res.RowsAffected == 1, res.Error
 }
 
-func (s *WalletService) balances(tx *gorm.DB, providerID string, now time.Time) (total, available int64, err error) {
+func (s *WalletService) balances(tx *gorm.DB, providerID, currency string, now time.Time) (total, available int64, err error) {
 	var row struct{ Total, Available int64 }
 	err = tx.Model(&models.WalletEntry{}).
 		Select("COALESCE(SUM(amount_cents), 0) AS total, COALESCE(SUM(CASE WHEN available_at <= ? THEN amount_cents ELSE 0 END), 0) AS available", now.UTC()).
-		Where("provider_id = ?", providerID).Scan(&row).Error
+		Where("provider_id = ? AND currency = ?", providerID, currency).Scan(&row).Error
 	return row.Total, row.Available, err
 }
 
@@ -120,7 +124,7 @@ func (s *WalletService) Summary(ctx context.Context, providerID string) (*dto.Wa
 	}
 	now := time.Now()
 	db := s.db.WithContext(ctx)
-	total, available, err := s.balances(db, providerID, now)
+	total, available, err := s.balances(db, providerID, models.BaseCurrency, now)
 	if err != nil {
 		return nil, httpx.Internal(err)
 	}
@@ -133,6 +137,8 @@ func (s *WalletService) Summary(ctx context.Context, providerID string) (*dto.Wa
 		BalanceCents:           total,
 		AvailableCents:         available,
 		PendingCents:           total - available,
+		Country:                profile.Country,
+		OtherBalances:          []dto.CurrencyBalance{},
 		PixKeyType:             profile.PixKeyType,
 		PixKey:                 MaskPixKey(profile.PixKey),
 		HasPixKey:              profile.PixKey != "",
@@ -142,6 +148,18 @@ func (s *WalletService) Summary(ctx context.Context, providerID string) (*dto.Wa
 		MinWithdrawalCents:     MinWithdrawalCents,
 		WeekStartsAt:           WeekStart(now),
 		NextAutoPayoutAt:       WeekStart(now).AddDate(0, 0, 7),
+	}
+	var others []string
+	if err := db.Model(&models.WalletEntry{}).Where("provider_id = ? AND currency <> ?", providerID, models.BaseCurrency).
+		Distinct("currency").Order("currency").Pluck("currency", &others).Error; err != nil {
+		return nil, httpx.Internal(err)
+	}
+	for _, currency := range others {
+		total, available, err := s.balances(db, providerID, currency, now)
+		if err != nil {
+			return nil, httpx.Internal(err)
+		}
+		out.OtherBalances = append(out.OtherBalances, dto.CurrencyBalance{Currency: currency, BalanceCents: total, AvailableCents: available, PendingCents: total - available})
 	}
 	if err := db.Where("provider_id = ?", providerID).Order("created_at DESC").Limit(50).Find(&out.Entries).Error; err != nil {
 		return nil, httpx.Internal(err)
@@ -189,7 +207,7 @@ func (s *WalletService) RequestPayout(ctx context.Context, providerID string, am
 			return httpx.Forbidden("cadastre sua chave Pix para sacar")
 		}
 		now := time.Now()
-		_, available, err := s.balances(tx, providerID, now)
+		_, available, err := s.balances(tx, providerID, models.BaseCurrency, now)
 		if err != nil {
 			return err
 		}
@@ -230,12 +248,12 @@ func (s *WalletService) debit(tx *gorm.DB, p *models.WalletPayout, now time.Time
 		return err
 	}
 	at := now.UTC()
-	entries := []models.WalletEntry{{ProviderID: p.ProviderID, Kind: models.EntryPayout, AmountCents: -p.NetCents, AvailableAt: at, PayoutID: &p.ID, Note: "Saque Pix"}}
+	entries := []models.WalletEntry{{ProviderID: p.ProviderID, Kind: models.EntryPayout, AmountCents: -p.NetCents, Currency: p.Currency, AvailableAt: at, PayoutID: &p.ID, Note: "Saque Pix"}}
 	if p.Kind == models.PayoutAuto {
 		entries[0].Note = "Repasse automático de quarta"
 	}
 	if p.FeeCents > 0 {
-		entries = append(entries, models.WalletEntry{ProviderID: p.ProviderID, Kind: models.EntryPayoutFee, AmountCents: -p.FeeCents, AvailableAt: at, PayoutID: &p.ID,
+		entries = append(entries, models.WalletEntry{ProviderID: p.ProviderID, Kind: models.EntryPayoutFee, AmountCents: -p.FeeCents, Currency: p.Currency, AvailableAt: at, PayoutID: &p.ID,
 			Note: fmt.Sprintf("Taxa de %d%% (a partir do %dº saque da semana)", WithdrawalFeePercent, FreeWithdrawalsPerWeek+1)})
 	}
 	return tx.Create(&entries).Error
@@ -243,20 +261,20 @@ func (s *WalletService) debit(tx *gorm.DB, p *models.WalletPayout, now time.Time
 
 // createSweep pays out everything available (Wednesday payout or a retry),
 // once per unique key. Returns false when there was nothing to do.
-func (s *WalletService) createSweep(ctx context.Context, providerID, uniqueKey string, retryOf *string, limit int64, now time.Time) error {
+func (s *WalletService) createSweep(ctx context.Context, providerID, currency, uniqueKey string, retryOf *string, limit int64, now time.Time) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		profile, err := lockProvider(tx, providerID)
 		if err != nil {
 			return err
 		}
-		if profile.PixKey == "" {
+		if currency == models.BaseCurrency && profile.PixKey == "" {
 			return nil
 		}
 		var exists int64
 		if err := tx.Model(&models.WalletPayout{}).Where("unique_key = ?", uniqueKey).Count(&exists).Error; err != nil || exists > 0 {
 			return err
 		}
-		_, available, err := s.balances(tx, providerID, now)
+		_, available, err := s.balances(tx, providerID, currency, now)
 		if err != nil {
 			return err
 		}
@@ -264,14 +282,17 @@ func (s *WalletService) createSweep(ctx context.Context, providerID, uniqueKey s
 		if limit > 0 && limit < amount {
 			amount = limit
 		}
-		if amount < minAutoPayoutCents {
+		if pricing.Major(amount, currency) < 1 { // less than R$ 1, US$ 1, ¥ 1
 			return nil
 		}
-		return s.debit(tx, &models.WalletPayout{
+		payout := &models.WalletPayout{
 			ProviderID: providerID, Kind: models.PayoutAuto, Status: models.PayoutPending,
-			AmountCents: amount, NetCents: amount, PixKeyType: profile.PixKeyType, PixKey: profile.PixKey,
-			UniqueKey: &uniqueKey, RetryOf: retryOf,
-		}, now)
+			AmountCents: amount, NetCents: amount, Currency: currency, UniqueKey: &uniqueKey, RetryOf: retryOf,
+		}
+		if currency == models.BaseCurrency {
+			payout.PixKeyType, payout.PixKey = profile.PixKeyType, profile.PixKey
+		}
+		return s.debit(tx, payout, now)
 	})
 }
 
@@ -287,8 +308,18 @@ func (s *WalletService) RunPayouts(ctx context.Context, now time.Time) {
 		}
 		day := now.In(brasilia).Format("2006-01-02")
 		for _, id := range providers {
-			if err := s.createSweep(ctx, id, "auto:"+id+":"+day, nil, 0, now); err != nil && !isUniqueViolation(err) {
+			if err := s.createSweep(ctx, id, models.BaseCurrency, "auto:"+id+":"+day, nil, 0, now); err != nil && !isUniqueViolation(err) {
 				slog.Error("payout job: wednesday payout", "provider_id", id, "error", err)
+			}
+		}
+		var others []struct{ ProviderID, Currency string }
+		if err := s.db.WithContext(ctx).Model(&models.WalletEntry{}).Where("currency <> ?", models.BaseCurrency).
+			Distinct("provider_id", "currency").Find(&others).Error; err != nil {
+			slog.Error("payout job: list other currencies", "error", err)
+		}
+		for _, o := range others {
+			if err := s.createSweep(ctx, o.ProviderID, o.Currency, "auto:"+o.ProviderID+":"+day+":"+o.Currency, nil, 0, now); err != nil && !isUniqueViolation(err) {
+				slog.Error("payout job: wednesday payout", "provider_id", o.ProviderID, "currency", o.Currency, "error", err)
 			}
 		}
 	}
@@ -303,7 +334,7 @@ func (s *WalletService) RunPayouts(ctx context.Context, now time.Time) {
 	}
 	for _, f := range failed {
 		id := f.ID
-		if err := s.createSweep(ctx, f.ProviderID, "retry:"+f.ID, &id, f.AmountCents, now); err != nil && !isUniqueViolation(err) {
+		if err := s.createSweep(ctx, f.ProviderID, f.Currency, "retry:"+f.ID, &id, f.AmountCents, now); err != nil && !isUniqueViolation(err) {
 			slog.Error("payout job: resend", "payout_id", f.ID, "error", err)
 		}
 	}
@@ -393,7 +424,7 @@ func (s *WalletService) MarkFailed(ctx context.Context, payoutID, reason string)
 		}
 		key := "reversal:" + p.ID
 		return tx.Create(&models.WalletEntry{
-			ProviderID: p.ProviderID, Kind: models.EntryPayoutReversal, AmountCents: p.AmountCents,
+			ProviderID: p.ProviderID, Kind: models.EntryPayoutReversal, AmountCents: p.AmountCents, Currency: p.Currency,
 			AvailableAt: now, PayoutID: &p.ID, UniqueKey: &key, Note: "Pix não enviado; valor devolvido à carteira",
 		}).Error
 	})
@@ -474,13 +505,13 @@ func (s *WalletService) SetPixKey(ctx context.Context, providerID string, kind m
 // errNoPixKey blocks a provider without a Pix key from taking work.
 var errNoPixKey = httpx.Forbidden("cadastre sua chave Pix para ficar disponível e aceitar serviços")
 
-// RequirePixKey fails for providers that have no Pix key yet.
+// RequirePixKey fails for providers in Brazil that have no Pix key yet.
 func RequirePixKey(ctx context.Context, db *gorm.DB, providerID string) error {
 	var profile models.ProviderProfile
-	if err := db.WithContext(ctx).Select("pix_key").First(&profile, "user_id = ?", providerID).Error; err != nil {
+	if err := db.WithContext(ctx).Select("pix_key", "country").First(&profile, "user_id = ?", providerID).Error; err != nil {
 		return httpx.Forbidden("conclua seu cadastro de prestador primeiro")
 	}
-	if profile.PixKey == "" {
+	if profile.PixKey == "" && profile.Country == models.BaseCountry {
 		return errNoPixKey
 	}
 	return nil

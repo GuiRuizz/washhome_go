@@ -6,23 +6,46 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/washhome/api/internal/dto"
 	"github.com/washhome/api/internal/httpx"
+	"github.com/washhome/api/internal/models"
 )
 
 func (h *Handler) Catalog(c *gin.Context) {
-	catalog, err := h.catalog.GetCatalog(c.Request.Context())
+	catalog, err := h.catalog.GetCatalog(c.Request.Context(), c.DefaultQuery("country", models.BaseCountry))
 	if err != nil {
 		httpx.RespondError(c, err)
 		return
 	}
+	c.Header("Cache-Control", "no-store")
 	httpx.OK(c, catalog)
 }
 
+// Countries lists where washes can be ordered.
+func (h *Handler) Countries(c *gin.Context) {
+	countries, err := h.catalog.Countries(c.Request.Context())
+	if err != nil {
+		httpx.RespondError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	httpx.OK(c, countries)
+}
+
+// TimeSlots lists the hours of a day (?date=), in the zone of the address
+// (?timeZone=, default the server's).
 func (h *Handler) TimeSlots(c *gin.Context) {
+	loc := time.Local
+	if name := c.Query("timeZone"); name != "" {
+		var err error
+		if loc, err = time.LoadLocation(name); err != nil {
+			httpx.RespondError(c, httpx.ValidationError("fuso horário inválido"))
+			return
+		}
+	}
 	raw := c.Query("date")
 	if raw == "" {
-		raw = time.Now().Format("2006-01-02")
+		raw = time.Now().In(loc).Format("2006-01-02")
 	}
-	date, err := time.ParseInLocation("2006-01-02", raw, time.Local)
+	date, err := time.ParseInLocation("2006-01-02", raw, loc)
 	if err != nil {
 		httpx.RespondError(c, httpx.BadRequest("date deve estar no formato YYYY-MM-DD"))
 		return

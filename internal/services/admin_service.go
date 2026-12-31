@@ -9,6 +9,7 @@ import (
 	"github.com/washhome/api/internal/config"
 	"github.com/washhome/api/internal/dto"
 	"github.com/washhome/api/internal/models"
+	"github.com/washhome/api/internal/pricing"
 	"gorm.io/gorm"
 )
 
@@ -24,17 +25,25 @@ func NewAdminService(db *gorm.DB, cfg *config.Config) *AdminService {
 
 const topWashersLimit = 10
 
-// Stats aggregates orders created in [from, to] (whole days, server timezone).
+// Stats aggregates the orders in one currency created in [from, to] (whole
+// days, server timezone).
 // shortcut: buckets in Go over the raw rows so SQLite and Postgres behave the same;
 // move the grouping to SQL if the order volume grows past a few hundred thousand.
-func (s *AdminService) Stats(ctx context.Context, from, to time.Time, groupBy string) (*dto.AdminStats, error) {
+func (s *AdminService) Stats(ctx context.Context, from, to time.Time, groupBy, currency string) (*dto.AdminStats, error) {
 	start := startOfDay(from)
 	end := startOfDay(to).AddDate(0, 0, 1)
 
+	inPeriod := func() *gorm.DB {
+		return s.db.WithContext(ctx).Model(&models.Order{}).Where("created_at >= ? AND created_at < ?", start.UTC(), end.UTC())
+	}
+	currencies := []string{}
+	if err := inPeriod().Distinct("currency").Order("currency").Pluck("currency", &currencies).Error; err != nil {
+		return nil, err
+	}
 	var orders []models.Order
-	if err := s.db.WithContext(ctx).
+	if err := inPeriod().
 		Select("id", "status", "total_cents", "provider_id", "created_at").
-		Where("created_at >= ? AND created_at < ?", start.UTC(), end.UTC()).
+		Where("currency = ?", currency).
 		Find(&orders).Error; err != nil {
 		return nil, err
 	}
@@ -47,7 +56,7 @@ func (s *AdminService) Stats(ctx context.Context, from, to time.Time, groupBy st
 		keys = append(keys, key)
 	}
 
-	out := &dto.AdminStats{From: start.Format("2006-01-02"), To: to.Format("2006-01-02"), GroupBy: groupBy}
+	out := &dto.AdminStats{From: start.Format("2006-01-02"), To: to.Format("2006-01-02"), GroupBy: groupBy, Currency: currency, Currencies: currencies}
 	type washerAgg struct {
 		completed    int64
 		revenueCents int64
@@ -85,17 +94,17 @@ func (s *AdminService) Stats(ctx context.Context, from, to time.Time, groupBy st
 
 	for _, key := range keys {
 		p := series[key]
-		p.Revenue = dto.CentsToReais(p.RevenueCents)
+		p.Revenue = pricing.Major(p.RevenueCents, currency)
 		out.Series = append(out.Series, *p)
 	}
 
 	feeCents := int64(math.Round(float64(revenueCents) * s.cfg.PlatformFeePercent / 100))
 	out.Totals.RevenueCents = revenueCents
-	out.Totals.Revenue = dto.CentsToReais(revenueCents)
-	out.Totals.PlatformFee = dto.CentsToReais(feeCents)
+	out.Totals.Revenue = pricing.Major(revenueCents, currency)
+	out.Totals.PlatformFee = pricing.Major(feeCents, currency)
 	out.Totals.PlatformFeePercent = s.cfg.PlatformFeePercent
 	if out.Totals.Completed > 0 {
-		out.Totals.AverageTicket = dto.CentsToReais(int64(math.Round(float64(revenueCents) / float64(out.Totals.Completed))))
+		out.Totals.AverageTicket = pricing.Major(int64(math.Round(float64(revenueCents)/float64(out.Totals.Completed))), currency)
 	}
 
 	ids := make([]string, 0, len(washers))
@@ -129,7 +138,7 @@ func (s *AdminService) Stats(ctx context.Context, from, to time.Time, groupBy st
 				Name:            u.Name,
 				PhotoURL:        u.PhotoURL,
 				CompletedOrders: washers[id].completed,
-				Revenue:         dto.CentsToReais(washers[id].revenueCents),
+				Revenue:         pricing.Major(washers[id].revenueCents, currency),
 			}
 			if u.Provider != nil {
 				w.Rating = u.Provider.Rating

@@ -25,6 +25,7 @@ type Handler struct {
 	wallet     *services.WalletService
 	features   *services.FeatureService
 	goals      *services.GoalService
+	pricing    *services.PricingService
 	// detailShops is set with SetDetailShops.
 	detailShops *services.DetailShopService
 }

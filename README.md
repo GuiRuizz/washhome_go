@@ -128,7 +128,7 @@ automatically without overriding variables already present in the process.
 | `STRIPE_SECRET_KEY`         | _(empty)_                                 | Enables Stripe when set. |
 | `STRIPE_PUBLISHABLE_KEY`    | _(empty)_                                 | Returned by `GET /api/v1/config`. |
 | `STRIPE_WEBHOOK_SECRET`     | _(empty)_                                 | Required to validate webhooks. |
-| `STRIPE_CURRENCY`           | `brl`                                     | Stripe currency code. |
+| `STRIPE_CURRENCY`           | `brl`                                     | Stripe currency of the store. Washes use the currency of the order. |
 | `UPLOAD_DIR`                | `uploads`                                 | Where photos are stored when `S3_ENDPOINT` is empty. |
 | `S3_ENDPOINT`               | —                                         | S3-compatible server URL, such as `http://localhost:9000` (MinIO) or `https://<account>.r2.cloudflarestorage.com`. Empty keeps photos on disk. |
 | `S3_ACCESS_KEY` / `S3_SECRET_KEY` | —                                   | Bucket credentials; required with `S3_ENDPOINT`. |
@@ -377,9 +377,10 @@ message has no English. The goal and store panels (`/admin/goals`,
 
 ### Money and timestamps
 
-- All amounts are stored in **cents** (`int64`) and exposed both as reais
-  (`price`, `total`, `amount`, …) and as `*Cents` fields. Prefer the cents
-  fields for exact arithmetic.
+- All amounts are stored as `int64` in the **minor unit** of their currency
+  (cents; whole yen for JPY) and exposed both as people read them (`price`,
+  `total`, `amount`, …) and as `*Cents` fields. Prefer the `*Cents` fields for
+  exact arithmetic, and always read them together with `currency`.
 - Timestamps are ISO-8601. `scheduledAt` accepts RFC3339 and Dart/Flutter
   variants; when no timezone is supplied the server's local timezone is used.
 
@@ -402,7 +403,8 @@ Roles: **public**, **auth** (any logged-in user), **customer**, **provider**.
 | Method | Path                              | Auth   | Description |
 | ------ | --------------------------------- | ------ | ----------- |
 | GET    | `/api/v1/config`                  | public | Stripe/Google flags, publishable key, platform fee, payment methods. |
-| GET    | `/api/v1/catalog`                 | public | Services, add-ons and vehicle multipliers. |
+| GET    | `/api/v1/catalog`                 | public | Services and add-ons with their prices for `?country=` (default `BR`). |
+| GET    | `/api/v1/countries`               | public | Countries where washes are on sale, and their currency. |
 | GET    | `/api/v1/catalog/time-slots`      | public | Hourly slots 08:00–18:00 for `?date=YYYY-MM-DD` (closed Sundays). |
 | POST   | `/api/v1/catalog/coupons/validate`| public | Validate a coupon code. |
 | GET    | `/api/v1/providers`               | public | List providers; `?available=true` filters available ones. |
@@ -462,7 +464,8 @@ Auth routes are rate limited per IP (60 requests/minute).
 | ------ | ----------------------------------- | -------- | ----------- |
 | GET    | `/api/v1/orders`                    | auth     | Customer: own orders. Provider: assigned orders. `?status=` filters. |
 | GET    | `/api/v1/orders/:id`                | auth     | Order details (customer, assigned provider or admin). |
-| POST   | `/api/v1/orders`                    | customer | Create an order (server-side pricing). |
+| POST   | `/api/v1/orders`                    | customer | Create an order (server-side pricing). `409 price_changed` when `expectedTotalCents`/`expectedCurrency` no longer match. |
+| POST   | `/api/v1/orders/quote`              | customer | Price an order without creating it. |
 | POST   | `/api/v1/orders/:id/cancel`         | auth     | Cancel an active order. |
 | GET    | `/api/v1/orders/:id/review`         | auth     | Get the order review. |
 | POST   | `/api/v1/orders/:id/review`         | customer | Review a completed order. |
@@ -493,7 +496,14 @@ Auth routes are rate limited per IP (60 requests/minute).
 
 | Method | Path                  | Auth  | Description |
 | ------ | --------------------- | ----- | ----------- |
-| GET    | `/api/v1/admin/stats` | admin | Orders, revenue (completed orders) and top washers. Query: `from`, `to` (`YYYY-MM-DD`, default last 30 days, max 2 years) and `groupBy` (`day` \| `week` \| `month`, weeks start on Monday). |
+| GET    | `/api/v1/admin/pricing` | admin | Base prices, countries and every final price. |
+| PUT    | `/api/v1/admin/pricing` | admin | Save prices and countries, with the `version` that was read. `409 pricing_changed` if someone saved first; `409 large_change` when a price changes by more than 30%, until `confirmLargeChange: true`. |
+| POST   | `/api/v1/admin/pricing/preview` | admin | The final prices of unsaved changes. |
+| GET    | `/api/v1/admin/pricing/history` | admin | Who changed what, when, before and after. |
+| POST   | `/api/v1/admin/pricing/countries` | admin | Add a country (starts inactive). |
+| PATCH  | `/api/v1/admin/pricing/countries/:code` | admin | `{ "active": true }`. |
+| DELETE | `/api/v1/admin/pricing/countries/:code` | admin | Only a country that was never used. |
+| GET    | `/api/v1/admin/stats` | admin | One currency at a time (`currency`, default `BRL`). Orders, revenue (completed orders) and top washers. Query: `from`, `to` (`YYYY-MM-DD`, default last 30 days, max 2 years) and `groupBy` (`day` \| `week` \| `month`, weeks start on Monday). |
 | GET    | `/api/v1/admin/disputes` | admin | Completion disputes. Query: `status` (`pending` default, or `all`). |
 | POST   | `/api/v1/admin/disputes/:id/approve` | admin | `{ "note"? }`: completes the order and releases the Washer's payment. |
 | POST   | `/api/v1/admin/disputes/:id/reject` | admin | `{ "note" }` (required): the order stays in `washing`. |
@@ -602,12 +612,24 @@ payloads).
 ### Pricing
 
 ```
-price    = round(service.basePriceCents × vehicleMultiplier) + Σ addOn.priceCents
+wash     = round(service.basePriceCents × vehicleMultiplier)
+local(x) = x × rate × factor, rounded to the country's step
+price    = max(local(wash), country minimum) + Σ local(addOn.priceCents)
 discount = round(price × coupon.percent / 100)
 total    = price − discount
 ```
 
-All arithmetic is done in cents. Example with the seeded data: Lavagem Completa
+BRL is the only base. `internal/pricing` holds the whole calculation, in
+integers. The country is the one of the address where the wash happens, not the
+customer's language. An administrator edits base prices, rates, factors,
+minimums and rounding at `/admin/pricing`; nothing is cached, so a saved price
+is valid at once. Each order keeps its amounts, currency, rate and factor, so
+later changes never touch it. Pix, the store, detail and goals are only in BRL.
+
+Outside Brazil a Washer needs no Pix key: each currency has its own wallet
+balance and becomes a payout that the admin sends by another means.
+
+In Brazil the rate and factor are 1. Example with the seeded data: Lavagem Completa
 (7000) for a sedan (×1.15) plus motor add-on (4000) = **12050** cents; with
 `BEMVINDO10` the discount is **1205** and the total is **10845** cents.
 

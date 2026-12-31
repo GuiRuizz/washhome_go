@@ -13,6 +13,9 @@ type WalletSummary struct {
 	BalanceCents           int64                 `json:"balanceCents"`
 	AvailableCents         int64                 `json:"availableCents"`
 	PendingCents           int64                 `json:"pendingCents"`
+	// OtherBalances are the balances outside BRL, one per currency.
+	OtherBalances          []CurrencyBalance     `json:"otherBalances"`
+	Country                string                `json:"country"`
 	HasPixKey              bool                  `json:"hasPixKey"`
 	PixKeyType             models.PixKeyType     `json:"pixKeyType"`
 	PixKey                 string                `json:"pixKey"`
@@ -24,6 +27,14 @@ type WalletSummary struct {
 	NextAutoPayoutAt       time.Time             `json:"nextAutoPayoutAt"`
 	Entries                []models.WalletEntry  `json:"entries"`
 	Payouts                []models.WalletPayout `json:"payouts"`
+}
+
+// CurrencyBalance is in the currency's minor unit.
+type CurrencyBalance struct {
+	Currency       string `json:"currency"`
+	BalanceCents   int64  `json:"balanceCents"`
+	AvailableCents int64  `json:"availableCents"`
+	PendingCents   int64  `json:"pendingCents"`
 }
 
 // PayoutPreview is what a withdrawal costs before the provider confirms it.

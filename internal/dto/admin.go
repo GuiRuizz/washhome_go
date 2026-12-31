@@ -35,6 +35,10 @@ type AdminStats struct {
 	From       string       `json:"from"`
 	To         string       `json:"to"`
 	GroupBy    string       `json:"groupBy"`
+	// Every number is about the orders in Currency; Currencies lists the ones
+	// with orders in the period. Amounts of two currencies are never added.
+	Currency   string       `json:"currency"`
+	Currencies []string     `json:"currencies"`
 	Totals     StatsTotals  `json:"totals"`
 	Series     []StatsPoint `json:"series"`
 	TopWashers []TopWasher  `json:"topWashers"`

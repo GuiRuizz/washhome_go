@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/washhome/api/internal/models"
+	"github.com/washhome/api/internal/pricing"
 )
 
 // Payment mirrors the payment state exposed to clients.
@@ -38,6 +39,7 @@ type PaymentIntentResponse struct {
 	PublishableKey  string  `json:"publishableKey,omitempty"`
 }
 
+// EarningsSummary totals BRL only; each payment says its own currency.
 type EarningsSummary struct {
 	TotalEarned      float64        `json:"totalEarned"`
 	TotalPending     float64        `json:"totalPending"`
@@ -49,6 +51,7 @@ type EarningsSummary struct {
 type EarningsItem struct {
 	OrderID        string     `json:"orderId"`
 	ProviderAmount float64    `json:"providerAmount"`
+	Currency       string     `json:"currency"`
 	Status         string     `json:"status"`
 	CompletedAt    *time.Time `json:"completedAt,omitempty"`
 	PaidOutAt      *time.Time `json:"paidOutAt,omitempty"`
@@ -64,10 +67,10 @@ func FromPayment(p models.Payment) Payment {
 	return Payment{
 		ID:             p.ID,
 		OrderID:        p.OrderID,
-		Amount:         CentsToReais(p.AmountCents),
+		Amount:         pricing.Major(p.AmountCents, p.Currency),
 		AmountCents:    p.AmountCents,
-		PlatformFee:    CentsToReais(p.PlatformFeeCents),
-		ProviderAmount: CentsToReais(p.ProviderAmountCents),
+		PlatformFee:    pricing.Major(p.PlatformFeeCents, p.Currency),
+		ProviderAmount: pricing.Major(p.ProviderAmountCents, p.Currency),
 		Currency:       p.Currency,
 		Method:         p.Method,
 		Status:         p.Status,
