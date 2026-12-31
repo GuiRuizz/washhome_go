@@ -57,8 +57,10 @@ type Config struct {
 	CORSOrigins  []string
 	LogLevel     string
 	SeedDatabase bool
-	// SeedDemo also inserts demo accounts (public passwords) and sample products.
-	SeedDemo bool
+	// SeedDemo also inserts demo accounts and sample products. The accounts,
+	// one of them an admin, are created with DemoPassword.
+	SeedDemo     bool
+	DemoPassword string
 
 	// AdminEmail and AdminPassword create the first admin on startup.
 	AdminEmail    string
@@ -107,6 +109,7 @@ func Load() (*Config, error) {
 		AdminPassword:           getenv("ADMIN_PASSWORD", ""),
 	}
 	cfg.SeedDemo = getBool("SEED_DEMO", !cfg.IsProduction())
+	cfg.DemoPassword = getenv("SEED_DEMO_PASSWORD", "123456")
 
 	if cfg.DBDriver == "" {
 		switch {
@@ -137,6 +140,10 @@ func Load() (*Config, error) {
 		if getenv("DATABASE_URL", "") == "" {
 			return nil, fmt.Errorf("DATABASE_URL is required in production")
 		}
+		// The default is public and one of the demo accounts is an admin.
+		if cfg.SeedDemo && len(cfg.DemoPassword) < 12 {
+			return nil, fmt.Errorf("SEED_DEMO_PASSWORD must have at least 12 characters with SEED_DEMO in production")
+		}
 	}
 	if cfg.JWTSecret == "" {
 		cfg.JWTSecret = "washhome-development-secret-change-me-please"
@@ -146,6 +153,9 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("set ADMIN_EMAIL and ADMIN_PASSWORD together")
 	}
 	// bcrypt rejects passwords over 72 bytes.
+	if len(cfg.DemoPassword) > 72 {
+		return nil, fmt.Errorf("SEED_DEMO_PASSWORD must have at most 72 characters")
+	}
 	if n := len(cfg.AdminPassword); n > 0 && (n < 12 || n > 72) {
 		return nil, fmt.Errorf("ADMIN_PASSWORD must have between 12 and 72 characters")
 	}

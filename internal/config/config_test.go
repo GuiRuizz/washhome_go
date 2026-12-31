@@ -4,12 +4,13 @@ import "testing"
 
 func TestProductionSettings(t *testing.T) {
 	base := map[string]string{
-		"APP_ENV":        "production",
-		"JWT_SECRET":     "0123456789abcdef0123456789abcdef",
-		"DATABASE_URL":   "postgres://u:p@localhost/db",
-		"SEED_DEMO":      "",
-		"ADMIN_EMAIL":    "",
-		"ADMIN_PASSWORD": "",
+		"APP_ENV":            "production",
+		"JWT_SECRET":         "0123456789abcdef0123456789abcdef",
+		"DATABASE_URL":       "postgres://u:p@localhost/db",
+		"SEED_DEMO":          "",
+		"SEED_DEMO_PASSWORD": "",
+		"ADMIN_EMAIL":        "",
+		"ADMIN_PASSWORD":     "",
 	}
 	cases := []struct {
 		name     string
@@ -18,7 +19,9 @@ func TestProductionSettings(t *testing.T) {
 		wantDemo bool
 	}{
 		{"demo data is off by default", nil, false, false},
-		{"demo data can be turned on", map[string]string{"SEED_DEMO": "true"}, false, true},
+		{"demo data can be turned on", map[string]string{"SEED_DEMO": "true", "SEED_DEMO_PASSWORD": "long-enough-password"}, false, true},
+		{"demo data needs its own password", map[string]string{"SEED_DEMO": "true"}, true, false},
+		{"demo password is too short", map[string]string{"SEED_DEMO": "true", "SEED_DEMO_PASSWORD": "short"}, true, false},
 		{"development has demo data", map[string]string{"APP_ENV": "development"}, false, true},
 		{"database is required", map[string]string{"DATABASE_URL": ""}, true, false},
 		{"admin needs a password", map[string]string{"ADMIN_EMAIL": "a@b.com"}, true, false},

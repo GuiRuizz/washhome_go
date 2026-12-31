@@ -86,12 +86,12 @@ func seedStore(db *gorm.DB) error {
 	return nil
 }
 
-func seedDemoStore(db *gorm.DB) error {
+func seedDemoStore(db *gorm.DB, password string) error {
 	sponsor := models.Seller{ID: demoSponsorSellerID, Kind: models.SellerSponsor, Name: "AutoBrilho Distribuidora", Slug: "autobrilho", Email: "contato@autobrilho.com.br", Phone: "(11) 3333-4444", Document: "12.345.678/0001-90", Status: models.SellerActive, CommissionPercent: 12, Plan: "parceiro"}
 	if err := db.FirstOrCreate(&sponsor, "id = ?", sponsor.ID).Error; err != nil {
 		return err
 	}
-	sponsorUser, err := findOrCreateDemoUser(db, models.RoleSponsor, "Carla Mendes", "sponsor@washhome.com", "(11) 95555-4444")
+	sponsorUser, err := findOrCreateDemoUser(db, models.RoleSponsor, "Carla Mendes", "sponsor@washhome.com", "(11) 95555-4444", password)
 	if err != nil {
 		return err
 	}

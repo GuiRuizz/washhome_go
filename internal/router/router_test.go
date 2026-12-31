@@ -51,6 +51,7 @@ func newTestEnv(t *testing.T) (http.Handler, *config.Config, *gorm.DB) {
 		LogLevel:           "error",
 		SeedDatabase:       true,
 		SeedDemo:           true,
+		DemoPassword:       "123456",
 		UploadDir:          t.TempDir(),
 	}
 

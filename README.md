@@ -116,6 +116,7 @@ automatically without overriding variables already present in the process.
 | `DB_DRIVER`                 | auto                                      | `sqlite` or `postgres`. Auto-detected from `DATABASE_URL`. |
 | `SEED_DATABASE`             | `true`                                    | Seed the catalog on startup. |
 | `SEED_DEMO`                 | `true`, `false` in production             | Also seed demo accounts and sample products. Needs `SEED_DATABASE`. |
+| `SEED_DEMO_PASSWORD`        | `123456`                                  | Password of the demo accounts when they are created. With `SEED_DEMO` in production it is **required** (12 to 72 characters). |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | _(empty)_                            | Creates the first admin on startup (password: 12 to 72 characters). An existing account is never changed. |
 | `JWT_SECRET`                | dev fallback                              | **Required in production**, minimum 32 characters. |
 | `JWT_ACCESS_TTL`            | `30m`                                     | Access token lifetime. |
@@ -228,6 +229,10 @@ Railway builds the `Dockerfile` on its own. The image runs with
    replica** (the login rate limit is in memory) and leave serverless/sleep
    **off**: background jobs expire orders and process payouts.
 5. In Stripe, point the webhook at `https://<api-domain>/webhooks/stripe`.
+
+For a public demonstration, set `SEED_DEMO=true` and a `SEED_DEMO_PASSWORD`,
+leave `ADMIN_*` empty and use Stripe **test** keys. Changing the password later
+does not change accounts that already exist.
 
 `SEED_DEMO=false` does not delete demo accounts that are already in a database.
 Start production on an empty one.
