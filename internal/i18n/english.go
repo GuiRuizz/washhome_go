@@ -41,6 +41,7 @@ var english = map[string]string{
 	"o pedido acabou de ser alterado por outra ação; atualize a página": "the order was just changed by another action; refresh the page",
 
 	// ---- Countries and prices ----
+	"a loja só entrega no Brasil":                                         "the store only delivers in Brazil",
 	"informe o estado com 2 letras":                                       "enter the state with 2 letters",
 	"informe o bairro":                                                    "enter the district",
 	"ainda não atendemos neste país":                                      "we do not serve this country yet",

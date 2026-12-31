@@ -157,7 +157,8 @@ func TestPricingValidation(t *testing.T) {
 	if de, pt := e.wash("DE", "srv-completa"), e.wash("PT", "srv-completa"); de != 2140 || pt != 1790 { // 21.42 and 17.85
 		t.Errorf("Germany %v, Portugal %v", de, pt)
 	}
-	e.address("DE", "Berlin", "10115")
+	berlin := e.address("DE", "Berlin", "10115")
+	do(t, e.h, http.MethodPost, "/api/v1/store/checkout", e.customer, map[string]any{"addressId": berlin, "paymentMethod": "creditCard"}, http.StatusUnprocessableEntity)
 	do(t, e.h, http.MethodDelete, pricingPath+"/countries/DE", e.admin, nil, http.StatusConflict)
 	do(t, e.h, http.MethodDelete, pricingPath+"/countries/KR", e.admin, nil, http.StatusOK)
 }
