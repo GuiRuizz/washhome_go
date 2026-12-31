@@ -75,7 +75,7 @@ func Open(cfg *config.Config) (*gorm.DB, error) {
 	}
 
 	if cfg.SeedDatabase {
-		if err := Seed(db, cfg.SeedDemo); err != nil {
+		if err := Seed(db, cfg.SeedDemo, cfg.DemoPassword); err != nil {
 			return nil, fmt.Errorf("seed: %w", err)
 		}
 	}

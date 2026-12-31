@@ -12,7 +12,7 @@ import (
 
 // Seed inserts the reference catalog and, with demo, the demo accounts and
 // sample products. It is idempotent and safe to run on every startup.
-func Seed(db *gorm.DB, demo bool) error {
+func Seed(db *gorm.DB, demo bool, demoPassword string) error {
 	services := []models.Service{
 		{ID: "srv-simples", Name: "Lavagem Simples", Description: "Lavagem externa, rodas e secagem", DurationMin: 40, BasePriceCents: 4000, Icon: "sparkle", Active: true},
 		{ID: "srv-completa", Name: "Lavagem Completa", Description: "Externa + aspiração e limpeza interna", DurationMin: 70, BasePriceCents: 7000, Icon: "sparkle", Active: true},
@@ -70,10 +70,10 @@ func Seed(db *gorm.DB, demo bool) error {
 		return err
 	}
 	if demo {
-		if err := seedDemoAccounts(db); err != nil {
+		if err := seedDemoAccounts(db, demoPassword); err != nil {
 			return err
 		}
-		if err := seedDemoStore(db); err != nil {
+		if err := seedDemoStore(db, demoPassword); err != nil {
 			return err
 		}
 	}
@@ -112,16 +112,16 @@ func ensureAdmin(db *gorm.DB, email, password string) error {
 	return nil
 }
 
-func seedDemoAccounts(db *gorm.DB) error {
-	customer, err := findOrCreateDemoUser(db, models.RoleCustomer, "Marina Almeida", "demo@washhome.com", "(11) 98888-7777")
+func seedDemoAccounts(db *gorm.DB, password string) error {
+	customer, err := findOrCreateDemoUser(db, models.RoleCustomer, "Marina Almeida", "demo@washhome.com", "(11) 98888-7777", password)
 	if err != nil {
 		return err
 	}
-	providerUser, err := findOrCreateDemoUser(db, models.RoleProvider, "Rafael Costa", "provider@washhome.com", "(11) 97777-6655")
+	providerUser, err := findOrCreateDemoUser(db, models.RoleProvider, "Rafael Costa", "provider@washhome.com", "(11) 97777-6655", password)
 	if err != nil {
 		return err
 	}
-	if _, err := findOrCreateDemoUser(db, models.RoleAdmin, "Admin Wash Home", "admin@washhome.com", "(11) 90000-0000"); err != nil {
+	if _, err := findOrCreateDemoUser(db, models.RoleAdmin, "Admin Wash Home", "admin@washhome.com", "(11) 90000-0000", password); err != nil {
 		return err
 	}
 
@@ -163,7 +163,7 @@ func seedDemoAccounts(db *gorm.DB) error {
 	if err := seedDemoShop(db, costa); err != nil {
 		return err
 	}
-	brilhoUser, err := findOrCreateDemoUser(db, models.RoleProvider, "Bruna Lima", "provider2@washhome.com", "(11) 96666-5544")
+	brilhoUser, err := findOrCreateDemoUser(db, models.RoleProvider, "Bruna Lima", "provider2@washhome.com", "(11) 96666-5544", password)
 	if err != nil {
 		return err
 	}
@@ -209,7 +209,7 @@ func seedDemoAccounts(db *gorm.DB) error {
 	return nil
 }
 
-func findOrCreateDemoUser(db *gorm.DB, role models.Role, name, email, phone string) (*models.User, error) {
+func findOrCreateDemoUser(db *gorm.DB, role models.Role, name, email, phone, password string) (*models.User, error) {
 	var user models.User
 	err := db.Where("email = ?", email).First(&user).Error
 	if err == nil {
@@ -219,7 +219,7 @@ func findOrCreateDemoUser(db *gorm.DB, role models.Role, name, email, phone stri
 		return nil, err
 	}
 
-	hash, err := security.HashPassword("123456")
+	hash, err := security.HashPassword(password)
 	if err != nil {
 		return nil, err
 	}
